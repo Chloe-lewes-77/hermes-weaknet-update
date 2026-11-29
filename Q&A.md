@@ -112,3 +112,17 @@ This is a scope boundary, not a claim that temporary pack files are always harml
 | 9 | Another instance holds the lock | Stop. Do not delete the lock of a running copy. |
 
 Anything else non-zero, including a Python traceback reported as exit 1, is a stop. That crash is not the CLI-not-found case. Do not edit the script so the run turns green, and do not start `-Apply`.
+
+## Update target branch and channel boundary
+
+**Decision principle:** the wrapper itself defaults to `main` for both prewarm and Apply. It does not inspect or infer the update channel currently configured by the local installation.
+
+1. **Default target:** `$Branch` defaults to `main`. When the parameter is omitted, prewarm and Apply use the same `main` value. This default is selected by the wrapper itself; it is not derived from the installation's current update-channel configuration.
+
+2. **No discovery or preservation of the current channel:** the wrapper does not query, infer, or preserve the update channel currently used by the installed Hermes instance. It does not change its target automatically because the installation may currently use another channel.
+
+3. **Explicit alternative target:** users who want to target `stable` or another branch must explicitly pass `-Branch` when invoking the script. During prewarm, that name is used to look up a branch in the official `NousResearch/hermes-agent` repository. For Apply, the wrapper passes the same name to `hermes update --branch` and does not rewrite the installed repository's remote configuration. This does not mean Apply is guaranteed to fetch from the official repository: its effective remote behavior depends on the installed Hermes configuration. Explicitly supplying another branch does not constitute a compatibility guarantee for every branch.
+
+4. **Parameter boundary:** the same `$Branch` string is used to query the Git ref during prewarm and is passed to the Hermes native update command. This documents the parameter flow only; it does not establish that every Hermes update channel is always equivalent to tracking a Git branch with the same name.
+
+5. **Public information boundary:** public README, Q&A, and Issue examples may describe the wrapper's default `main` target and the explicit `-Branch` option. They should not disclose which update channel a particular test machine or personal installation actually uses.
