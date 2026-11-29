@@ -126,11 +126,3 @@ Anything else non-zero, including a Python traceback reported as exit 1, is a st
 4. **Parameter boundary:** the same `$Branch` string is used to query the Git ref during prewarm and is passed to the Hermes native update command. This documents the parameter flow only; it does not establish that every Hermes update channel is always equivalent to tracking a Git branch with the same name.
 
 5. **Public information boundary:** public README, Q&A, and Issue examples may describe the wrapper's default `main` target and the explicit `-Branch` option. They should not disclose which update channel a particular test machine or personal installation actually uses.
-
-### Current implementation status and outstanding differences
-
-- The public script currently defaults `$Branch` to `main`, and uses the same parameter for the prewarm target lookup and the Apply command.
-- The script does not currently query the installation's existing update channel.
-- The public README describes the Apply command with `--branch main`, but does not yet fully explain that `main` is the wrapper's default, that the wrapper does not inspect the installed channel, or that other targets must be explicitly supplied with `-Branch`. The planned channel-policy documentation work is a documentation change; it does not imply a change to the script's branch-selection logic.
-- Two current log messages hard-code `main`: the exit-6 local-history message and the branch-drift stop message. If a different `-Branch` is supplied, those messages may still display `main` even though another value is being used.
-- Whether to change those messages to display the actual `$Branch` is a separate implementation decision. It is not part of the confirmed policy above, and is not represented as already implemented.
