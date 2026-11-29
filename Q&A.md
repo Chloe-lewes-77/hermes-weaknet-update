@@ -79,8 +79,9 @@ This is a scope boundary, not a claim that temporary pack files are always harml
    - They do not constitute a wrapper-computed SHA-256 checksum of the downloaded pack files.
 
 4. **A3 — uv**
-   - The wrapper invokes uv with `--frozen --offline` and evaluates the command's exit status.
-   - Whether uv additionally verifies downloaded artifacts against hashes in `uv.lock` has not been verified for this project. Do not describe A3 as a confirmed SHA-256 file-checking path, and do not infer from this note that uv performs no such checks.
+   - The wrapper first runs `uv sync` with `--frozen --offline`. If that succeeds, the offline check is considered passed and no network download is attempted in this path.
+   - If the first offline run fails, the wrapper retries the same sync command without `--offline`. The environment sets `UV_INDEX_URL` to the Tsinghua Tuna PyPI mirror, so this retry may download packages from that mirror. The wrapper then runs the command again with `--offline` and uses that final exit code to decide whether the prewarm passed.
+   - The wrapper does not itself calculate SHA-256 for these uv artifacts. Whether uv verifies downloaded artifacts against hashes in `uv.lock`, and how that verification applies to cache hits, has not been verified for this project. Do not describe A3 as a confirmed wrapper-level SHA-256 file-checking path, and do not infer from this note that uv performs no such checks.
 
 5. **Apply — downloads during the native update**
    - Files that may be downloaded during Apply under injected settings such as `npm_config_registry` and `electron_builder_binaries_mirror` are not covered by the wrapper's current SHA-256 check.
@@ -91,7 +92,7 @@ This is a scope boundary, not a claim that temporary pack files are always harml
 - Do not claim that every download, cache hit, or Apply-stage artifact is SHA-256 verified.
 - Prefer the integrity mechanisms owned by the component responsible for the relevant download or object store. Do not duplicate them in the wrapper merely to make the implementation look uniform.
 - An existing check is not automatically permanent: assess whether it remains useful and proportionate to its trust basis, operational cost, and maintenance burden. Equally, do not remove an existing check merely because it is not a uniform wrapper-level mechanism.
-- If an applicable, stable, and better-founded upstream verification mechanism becomes available, evaluate a change for that specific component. Do not require every component to migrate to one universal mechanism.
+- When an applicable, stable, and better-founded upstream verification mechanism becomes available, evaluate whether to switch the relevant component to that mechanism. This is a component-by-component decision, not an automatic migration requirement; do not require every component to adopt one universal mechanism.
 - The wrapper does not maintain cross-version SHA fingerprints, track content changes between releases, or independently certify upstream authenticity or software supply-chain integrity.
 
 **Security boundary:** a hash match establishes consistency with the expected value that was used. What that match means depends on the origin and trustworthiness of the expected value. A matching hash alone is not proof that an artifact is an authentic official release.
