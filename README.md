@@ -31,7 +31,7 @@ An earlier wrapper, on one Windows machine with a `blob:none` clone, completed `
 
 This tree's `-PrewarmOnly` has been run once on one Windows machine. It pinned a tip, the recheck matched, missing blobs were fetched down to zero, an extra the target tree no longer declares was skipped, and the uv offline check returned 0. The worktree was not checked out, and Hermes was not stopped. That run is not a finished update.
 
-That prewarm did not exercise segmented commit fetch: the tip object was already local. It did not exercise a cold cache, another machine, or an Electron version change, so a cache hit is not proof that the Electron mirror setting was used. `-Apply`, and running `hermes update` without injecting mirror variables, are not claimed. `-InstallRoot` has not been run. The missing-checksum stop, the narrowed URL rewrite, and the rule that mirror failure does not fall through have not themselves been run.
+That prewarm did not exercise segmented commit fetch: the tip object was already local. It did not exercise a cold cache, another machine, or an Electron version change, so a cache hit is not proof that the Electron mirror setting was used. `-Apply`, and running `hermes update` without injecting mirror variables, are not claimed. `-InstallRoot` has not been run. The missing-checksum stop, the narrowed URL rewrite, the no-fallback rule, and the short-gap segment fix have not themselves been run.
 
 ## Use
 

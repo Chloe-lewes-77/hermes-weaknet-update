@@ -54,4 +54,4 @@ The script now skips extras the target tree does not declare, and writes their n
 | 7 | Could not pin, or the commit list did not start at the pin | Stop. Do not fall back to one big fetch. |
 | 9 | Another instance holds the lock | Stop. Do not delete the lock of a running copy. |
 
-Anything else non-zero: stop. Do not edit the script so the run turns green.
+Anything else non-zero, including a Python traceback reported as exit 1, is a stop. That crash is not the CLI-not-found case. Do not edit the script so the run turns green, and do not start `-Apply`.

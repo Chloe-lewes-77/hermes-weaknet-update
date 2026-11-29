@@ -162,7 +162,10 @@ api_bases = [
 fetch_env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never")
 
 def have(sha):
-    r = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", sha], capture_output=True)
+    r = subprocess.run(
+        ["git", "-C", str(repo), "--no-lazy-fetch", "cat-file", "-e", sha],
+        capture_output=True,
+    )
     return r.returncode == 0
 
 def pin_via_ls_remote(label='pinned'):
@@ -225,12 +228,16 @@ def list_missing(tip):
             got = (data[0].get("sha") or "")[:12]
             print(f"[A0] ERROR: commit list did not start at pinned {tip[:12]} (got {got}). Stop.", flush=True)
             sys.exit(7)
-        for item in data:
+        print(f"[A0] checking {len(data)} commits on page {page} without lazy fetch", flush=True)
+        for n, item in enumerate(data, 1):
             sha = item.get("sha") or ""
             if have(sha):
                 found = True
+                print(f"[A0] page {page} local object at item {n}", flush=True)
                 break
             missing.append(sha)
+            if n == 1 or n % 25 == 0:
+                print(f"[A0] page {page} checked {n}, missing_so_far={len(missing)}", flush=True)
         if found or len(data) < 100:
             break
         page += 1
@@ -244,8 +251,9 @@ def list_missing(tip):
             sys.exit(7)
         return []
     step = max(1, segment)
+    print(f"[A0] missing_commits={len(missing)} step={step}", flush=True)
     checkpoints = missing[step - 1::step]
-    if checkpoints[-1] != missing[-1]:
+    if not checkpoints or checkpoints[-1] != missing[-1]:
         checkpoints.append(missing[-1])
     return checkpoints
 
