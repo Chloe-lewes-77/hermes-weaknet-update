@@ -126,3 +126,17 @@ Anything else non-zero, including a Python traceback reported as exit 1, is a st
 4. **Parameter boundary:** the same `$Branch` string is used to query the Git ref during prewarm and is passed to the Hermes native update command. This documents the parameter flow only; it does not establish that every Hermes update channel is always equivalent to tracking a Git branch with the same name.
 
 5. **Public information boundary:** public README, Q&A, and Issue examples may describe the wrapper's default `main` target and the explicit `-Branch` option. They should not disclose which update channel a particular test machine or personal installation actually uses.
+
+## Weak-network availability and source-authenticity trade-off
+
+**Confirmed design choice:** “We trade integrity for availability in weak-network conditions.” Here, **integrity** means confidence that retrieved content comes from its claimed source and has not been substituted; it does not mean whether a download completed or whether required Git objects are present locally. This was a deliberate design choice made when the wrapper was designed, not a concession introduced in response to external review.
+
+**Availability** here means keeping the update path usable under weak network conditions. For artifact and object transfers that use mirrors, the wrapper retrieves bytes through those mirrors rather than relying on direct connections to upstream services for those transfers.
+
+The trade-off is that the wrapper does not independently establish the official origin or authenticity of bytes obtained through third-party mirrors. If a mirror is compromised, an artifact and its expected hash may be replaced together when both are obtained through the same mirror path; a local hash check may therefore still pass.
+
+This design choice does not, by itself, establish permanent acceptance of any particular component's same-source verification mechanism. Nor does it authorize copying an artifact into an official cache location merely because a hash matched.
+
+It also does not require an update to proceed when a mirror fails, or authorize fallback to upstream sources during Apply. Failure and fallback behavior remain governed by their respective operational rules.
+
+The component-specific mirror paths and verification mechanisms are documented separately. This principle explains the design trade-off; it does not replace or redefine those mechanisms.
