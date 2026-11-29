@@ -1,0 +1,23 @@
+name: Problem report
+description: Something failed. Do not paste paths, credentials, or .env contents.
+title: ""
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste absolute paths, usernames, drive letters, process IDs, private repository names, tokens, or the contents of an `.env` file. Describe the exit code and the log lines that start with `[A0]` through `[A4]`.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: "Exit code from the log line STOP prewarm not green, if any, and what you expected."
+    validations:
+      required: true
+  - type: textarea
+    id: log-lines
+    attributes:
+      label: Relevant log lines
+      description: "Only the A0 through A4 lines, with paths and identifiers removed."
+    validations:
+      required: false

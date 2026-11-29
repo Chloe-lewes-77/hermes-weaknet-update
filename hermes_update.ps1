@@ -1,0 +1,607 @@
+# Hermes weak-net prewarm / optional update wrapper.
+# Default and -PrewarmOnly only prepare objects and caches. They do not stop Hermes.
+# -Apply is the opt-in update. Do not pass it unless that step has been authorized.
+# Log: <install>\hermes-weaknet-update.log
+# Install root is the directory that contains bin\hermes.exe.
+# A Hermes session sets HERMES_HOME to the profile directory; that is not the install root.
+
+param(
+    [switch]$PrewarmOnly,
+    [switch]$Apply,
+    [string]$InstallRoot = '',
+    [string]$Branch = 'main',
+    [int]$BatchSize = 800,
+    [int]$Segment = 20
+)
+
+$ErrorActionPreference = 'Continue'
+
+if ($PrewarmOnly -and $Apply) {
+    Write-Host 'Refusing: -PrewarmOnly and -Apply together.'
+    exit 1
+}
+
+function Test-HermesInstall([string]$dir) {
+    if (-not $dir) { return $false }
+    return (Test-Path -LiteralPath (Join-Path $dir 'bin\hermes.exe'))
+}
+
+$HermesHome = $null
+$ProfileHome = $env:HERMES_HOME
+if ($InstallRoot) {
+    if (-not (Test-HermesInstall $InstallRoot)) {
+        Write-Host 'ERROR: -InstallRoot must be the directory that contains bin\hermes.exe. Do not pass the profile directory, and do not edit this script.'
+        exit 1
+    }
+    $HermesHome = $InstallRoot
+} elseif (Test-HermesInstall $ProfileHome) {
+    $HermesHome = $ProfileHome
+} elseif ($ProfileHome -match '\\profiles\\[^\\]+$') {
+    $up = Split-Path -Parent (Split-Path -Parent $ProfileHome)
+    if (Test-HermesInstall $up) { $HermesHome = $up }
+}
+if (-not $HermesHome) {
+    $fallback = Join-Path $env:LOCALAPPDATA 'hermes'
+    if (Test-HermesInstall $fallback) { $HermesHome = $fallback }
+}
+if (-not $HermesHome) {
+    Write-Host 'ERROR: bin\hermes.exe not found under %LOCALAPPDATA%\hermes. Pass -InstallRoot as the directory that contains the CLI. Do not set HERMES_HOME to the profile directory, and do not copy this script into the install root.'
+    exit 1
+}
+$Root      = Join-Path $HermesHome 'hermes-agent'
+$ToolsDir  = Join-Path $HermesHome 'tools'
+$HermesCli = Join-Path $HermesHome 'bin\hermes.exe'
+$Exe       = Join-Path $Root 'apps\desktop\release\win-unpacked\Hermes.exe'
+$Log       = Join-Path $HermesHome 'hermes-weaknet-update.log'
+$Lock      = Join-Path $HermesHome 'hermes-weaknet-update.lock'
+
+function Log([string]$m) {
+    $line = "{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m
+    Write-Host $line
+    try { Add-Content -LiteralPath $Log -Value $line -Encoding UTF8 } catch {}
+}
+
+function Exit-Script([int]$code) {
+    if ($script:LockHeld) {
+        Remove-Item -LiteralPath $Lock -ErrorAction SilentlyContinue
+        $script:LockHeld = $false
+    }
+    exit $code
+}
+
+$FactsPath = Join-Path $ToolsDir 'facts.json'
+$PyExe = $null
+$GitExe = $null
+if (Test-Path -LiteralPath $FactsPath) {
+    try {
+        $factsObj = Get-Content -LiteralPath $FactsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $pyEntry = $factsObj.packages.python.entry
+        if ($pyEntry) {
+            $candPy = Join-Path (Join-Path $ToolsDir $pyEntry) 'python.exe'
+            if (Test-Path -LiteralPath $candPy) { $PyExe = $candPy }
+        }
+        $gitEntry = $factsObj.packages.git.entry
+        if ($gitEntry) {
+            $candGit = Join-Path (Join-Path $ToolsDir $gitEntry) 'cmd\git.exe'
+            if (Test-Path -LiteralPath $candGit) { $GitExe = $candGit }
+        }
+    } catch {}
+}
+if (-not $PyExe) {
+    $foundPy = Get-ChildItem -Path (Join-Path $ToolsDir 'python-*\python.exe') -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+    if ($foundPy) { $PyExe = $foundPy.FullName }
+}
+if (-not $GitExe) {
+    $foundGit = Get-ChildItem -Path (Join-Path $ToolsDir 'git-*\cmd\git.exe') -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+    if ($foundGit) { $GitExe = $foundGit.FullName } else { $GitExe = 'git' }
+}
+if ($PyExe) { $Env:PATH = (Split-Path -Parent $PyExe) + ';' + $Env:PATH }
+if ($GitExe -and ($GitExe -ne 'git')) { $Env:PATH = (Split-Path -Parent $GitExe) + ';' + $Env:PATH }
+
+$GitMirrors = @(
+    'https://gh-proxy.com/https://github.com/',
+    'https://ghproxy.net/https://github.com/'
+)
+$PypiMirror = 'https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/'
+$NpmMirror  = 'https://registry.npmmirror.com/'
+$ElectronMirror = 'https://cdn.npmmirror.com/binaries/electron/'
+$ElectronBuilderMirror = 'https://cdn.npmmirror.com/binaries/'
+
+Set-Content -LiteralPath $Log -Value ("==== hermes-weaknet-update " + (Get-Date) + " (PrewarmOnly=$PrewarmOnly Apply=$Apply) ====") -Encoding UTF8
+Log "=== start (Root=$Root) ==="
+if ($ProfileHome -and ($ProfileHome -ne $HermesHome)) {
+    Log "HERMES_HOME is a profile directory, not the install root. Using $HermesHome"
+}
+Log "toolchain: Python=$PyExe | Git=$GitExe"
+
+if (-not (Test-Path -LiteralPath $HermesCli)) {
+    Log "ERROR: missing $HermesCli"
+    Exit-Script 1
+}
+if (-not $PyExe -or -not (Test-Path -LiteralPath $PyExe)) {
+    Log "ERROR: PM Python not found under $ToolsDir"
+    Exit-Script 1
+}
+
+$script:LockHeld = $false
+if (Test-Path -LiteralPath $Lock) {
+    $oldPid = (Get-Content -LiteralPath $Lock -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($oldPid -match '^\d+$') {
+        $alive = Get-Process -Id ([int]$oldPid) -ErrorAction SilentlyContinue
+        if ($alive) {
+            Log "ERROR: another instance is running (pid $oldPid). Stop."
+            exit 9
+        }
+    }
+    Log "stale lock removed"
+    Remove-Item -LiteralPath $Lock -Force -ErrorAction SilentlyContinue
+}
+Set-Content -LiteralPath $Lock -Value "$PID" -Encoding ASCII
+$script:LockHeld = $true
+
+$pyPrewarm = @'
+import os, sys, time, json, shutil, hashlib, tempfile, subprocess, urllib.request
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+branch = sys.argv[2]
+batch_size = int(sys.argv[3])
+segment = int(sys.argv[4])
+sys.path.insert(0, str(repo))
+
+target_ref = f"refs/remotes/origin/{branch}"
+mirrors = [
+    "https://gh-proxy.com/https://github.com/NousResearch/hermes-agent.git",
+    "https://ghproxy.net/https://github.com/NousResearch/hermes-agent.git",
+]
+api_bases = [
+    "https://gh-proxy.com/https://api.github.com/",
+    "https://ghproxy.net/https://api.github.com/",
+    "https://api.github.com/",
+]
+fetch_env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never")
+
+def have(sha):
+    r = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", sha], capture_output=True)
+    return r.returncode == 0
+
+def pin_via_ls_remote(label='pinned'):
+    for url in mirrors:
+        try:
+            r = subprocess.run(
+                ["git", "ls-remote", url, f"refs/heads/{branch}"],
+                capture_output=True, text=True, timeout=25, env=fetch_env,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"[A0] ls-remote timeout via {url.split('/')[2]}", flush=True)
+            continue
+        line = (r.stdout or "").strip().splitlines()
+        if r.returncode == 0 and line:
+            sha = line[0].split()[0].strip()
+            if len(sha) == 40:
+                print(f"[A0] {label}={sha} via {url.split('/')[2]}", flush=True)
+                return sha
+    return None
+
+def api_json(path):
+    for base in api_bases:
+        url = base + path
+        host = base.split("/")[2]
+        try:
+            r = subprocess.run(
+                ["curl.exe", "-fsS", "--max-time", "40",
+                 "-H", "User-Agent: hermes-weaknet-update",
+                 "-H", "Accept: application/vnd.github+json", url],
+                capture_output=True, timeout=50,
+            )
+        except Exception as exc:
+            print(f"[A0] api fail {host}: {type(exc).__name__}", flush=True)
+            continue
+        if r.returncode != 0 or not r.stdout:
+            err = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
+            print(f"[A0] api fail {host} rc={r.returncode} {err}", flush=True)
+            continue
+        try:
+            return json.loads(r.stdout.decode("utf-8")), host
+        except Exception as exc:
+            print(f"[A0] api bad json {host}: {type(exc).__name__}", flush=True)
+    return None, None
+
+def list_missing(tip):
+    missing = []
+    page = 1
+    found = False
+    while page <= 30:
+        data, host = api_json(
+            f"repos/NousResearch/hermes-agent/commits?sha={tip}&per_page=100&page={page}"
+        )
+        if not isinstance(data, list):
+            print("[A0] ERROR: commit list unavailable. Will not fall back to a single fetch.", flush=True)
+            sys.exit(7)
+        if not data:
+            break
+        print(f"[A0] commit page {page} via {host} ({len(data)})", flush=True)
+        if page == 1 and (data[0].get("sha") or "") != tip:
+            got = (data[0].get("sha") or "")[:12]
+            print(f"[A0] ERROR: commit list did not start at pinned {tip[:12]} (got {got}). Stop.", flush=True)
+            sys.exit(7)
+        for item in data:
+            sha = item.get("sha") or ""
+            if have(sha):
+                found = True
+                break
+            missing.append(sha)
+        if found or len(data) < 100:
+            break
+        page += 1
+    if not found and not have(tip):
+        print("[A0] ERROR: local history not found on main within 3000 commits. Stop.", flush=True)
+        sys.exit(6)
+    missing.reverse()
+    if not missing:
+        if not have(tip):
+            print("[A0] ERROR: no segments and tip object is still missing. Stop.", flush=True)
+            sys.exit(7)
+        return []
+    step = max(1, segment)
+    checkpoints = missing[step - 1::step]
+    if checkpoints[-1] != missing[-1]:
+        checkpoints.append(missing[-1])
+    return checkpoints
+
+def fetch_sha(sha):
+    failures = 0
+    idx = 0
+    while failures < 4:
+        url = mirrors[idx % len(mirrors)]
+        t0 = time.time()
+        try:
+            r = subprocess.run(
+                ["git", "-C", str(repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                 "fetch", url, sha, "--no-tags", "--no-write-fetch-head"],
+                capture_output=True, timeout=120, env=fetch_env,
+            )
+        except subprocess.TimeoutExpired:
+            failures += 1
+            print(f"[A0] segment timeout {sha[:12]} via {url.split('/')[2]}", flush=True)
+            idx += 1
+            time.sleep(2)
+            continue
+        if r.returncode == 0 and have(sha):
+            print(f"[A0] segment {sha[:12]} in {time.time()-t0:.1f}s via {url.split('/')[2]}", flush=True)
+            return True
+        failures += 1
+        err = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
+        print(f"[A0] segment fail {sha[:12]} rc={r.returncode} {err}", flush=True)
+        idx += 1
+        time.sleep(2)
+    return False
+
+pinned = pin_via_ls_remote()
+if not pinned:
+    data, host = api_json(f"repos/NousResearch/hermes-agent/commits/{branch}")
+    if isinstance(data, dict) and data.get("sha"):
+        pinned = data["sha"]
+        print(f"[A0] pinned={pinned} via api {host}", flush=True)
+if not pinned or len(pinned) != 40:
+    print("[A0] ERROR: could not pin tip. Stop.", flush=True)
+    sys.exit(7)
+
+if have(pinned):
+    print("[A0] segments=0 (tip object already local)", flush=True)
+else:
+    checkpoints = list_missing(pinned)
+    print(f"[A0] segments={len(checkpoints)} step={segment}", flush=True)
+    for sha in checkpoints:
+        if have(sha):
+            print(f"[A0] segment {sha[:12]} already local", flush=True)
+            continue
+        if not fetch_sha(sha):
+            print("[A0] ERROR: segment retries exhausted. Stop. Desktop not touched.", flush=True)
+            sys.exit(2)
+
+recheck = pin_via_ls_remote("recheck")
+if not recheck:
+    data, host = api_json(f"repos/NousResearch/hermes-agent/commits/{branch}")
+    if isinstance(data, dict) and data.get("sha"):
+        recheck = data["sha"]
+        print(f"[A0] recheck via api {host}", flush=True)
+if not recheck:
+    print("[A0] ERROR: could not recheck tip. Stop. Not treating a failed probe as drift.", flush=True)
+    sys.exit(7)
+if recheck != pinned:
+    print(f"[A0] tip_recheck=drift pinned={pinned} live={recheck}. Stop and re-run. Not chasing main.", flush=True)
+    sys.exit(5)
+print("[A0] tip_recheck=match", flush=True)
+subprocess.run(["git", "-C", str(repo), "update-ref", target_ref, pinned], check=True)
+print(f"[A0] {target_ref} -> {pinned}", flush=True)
+
+def get_missing_blobs():
+    out = subprocess.check_output(
+        ["git", "-C", str(repo), "--no-lazy-fetch", "ls-tree", "-r", target_ref],
+        text=True, encoding="utf-8", errors="replace",
+    )
+    blobs = list(dict.fromkeys(
+        line.split()[2].strip() for line in out.splitlines()
+        if len(line.split()) >= 3 and line.split()[1] == "blob"
+    ))
+    p = subprocess.Popen(
+        ["git", "-C", str(repo), "--no-lazy-fetch", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    stdout, _ = p.communicate(("\n".join(blobs) + "\n").encode("ascii"))
+    missing = [
+        line.split()[0].strip() for line in stdout.decode("ascii", "replace").splitlines()
+        if "missing" in line
+    ]
+    return len(blobs), missing
+
+pack_dir = repo / ".git/objects/pack"
+for p in pack_dir.glob("tmp_*"):
+    try:
+        os.chmod(p, 0o666)
+        p.unlink()
+        print(f"[A1] Removed leftover temp pack: {p.name}", flush=True)
+    except OSError:
+        pass
+
+total, missing = get_missing_blobs()
+print(f"[A1] Target tree: unique_blobs={total}, missing_blobs={len(missing)}", flush=True)
+
+idx = 0
+m_idx = 0
+failures = 0
+while missing:
+    batch = missing[:batch_size]
+    url = mirrors[m_idx % len(mirrors)]
+    t0 = time.time()
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+             "fetch", url, "--no-tags", "--no-write-fetch-head", "--refetch",
+             "--negotiation-tip=HEAD", "--stdin"],
+            input=("\n".join(batch) + "\n").encode("ascii"), capture_output=True, timeout=90,
+            env=fetch_env,
+        )
+        dt = time.time() - t0
+        if r.returncode == 0:
+            missing = missing[len(batch):]
+            idx += 1
+            print(f"[A1] Batch {idx}: +{len(batch)} blobs in {dt:.1f}s via {url.split('/')[2]} | remaining={len(missing)}", flush=True)
+        else:
+            failures += 1
+            err = r.stderr.decode("utf-8", "replace").strip().splitlines()[-1:]
+            print(f"[A1] Batch failed via {url.split('/')[2]} (rc={r.returncode}, {err}); switching mirror...", flush=True)
+            m_idx += 1
+            batch_size = max(200, batch_size // 2)
+            time.sleep(2)
+    except subprocess.TimeoutExpired:
+        failures += 1
+        print(f"[A1] Batch timeout via {url.split('/')[2]}; switching mirror...", flush=True)
+        m_idx += 1
+        batch_size = max(200, batch_size // 2)
+        time.sleep(2)
+    if failures >= 12:
+        print("ERROR: Too many blob prewarm failures.", flush=True)
+        sys.exit(2)
+
+from hermes_cli.gitlock import mark_unmarked_packs_promisor
+marked = mark_unmarked_packs_promisor(repo)
+if marked:
+    print(f"[A1] Marked {marked} unmarked pack(s) as .promisor", flush=True)
+
+_, after = get_missing_blobs()
+print(f"[A1] Verified (--no-lazy-fetch): missing_blobs={len(after)}", flush=True)
+if len(after) != 0:
+    sys.exit(1)
+
+from pm.store import Store, current_target
+from pm.paths import store_root, facts_path
+from pm.lock import Facts
+
+target = current_target()
+store = Store(store_root())
+facts = Facts(facts_path())
+new_pm_lock = json.loads(subprocess.check_output(
+    ["git", "-C", str(repo), "show", f"{target_ref}:pm/lock.json"], text=True
+))["packages"]
+for pkg_name in ("python", "uv", "node", "pnpm", "ripgrep", "ffmpeg", "git", "npm", "cua-driver", "chromium"):
+    if pkg_name not in new_pm_lock:
+        continue
+    pkg_info = new_pm_lock[pkg_name]
+    ver = pkg_info.get("version")
+    arts = pkg_info.get("artifacts", {})
+    art = arts.get(target) or arts.get("any")
+    if not art:
+        continue
+    art_list = [art] if isinstance(art, dict) else list(art)
+    inst = facts.get(pkg_name)
+    if inst and inst.get("version") == ver:
+        print(f"[A2] PM tool {pkg_name}@{ver} already at target version", flush=True)
+        continue
+    need_fetch = [a for a in art_list if not (store_root() / f"fetch-{a['sha256']}").is_dir()]
+    if need_fetch:
+        t0 = time.time()
+        with store.scratch() as scratch:
+            store.fetch_many(art_list, scratch)
+        print(f"[A2] Prewarmed PM tool {pkg_name}@{ver} in {time.time()-t0:.1f}s", flush=True)
+    else:
+        print(f"[A2] PM tool {pkg_name}@{ver} already cached", flush=True)
+
+from pm._uv import _toolchain
+from pm.packages import uv_cache_dir
+from pm.environments import runtime_facts_path
+from pm.workspace import _without_release_age
+
+uv_bin, py_bin = _toolchain(explicit=False, realize=False)
+cache_dir = uv_cache_dir()
+rf_data = json.loads(runtime_facts_path(repo).read_text(encoding="utf-8"))
+extras = rf_data.get("packages", {}).get("venv", {}).get("extras", ["all"])
+
+with tempfile.TemporaryDirectory(prefix="hermes-uv-prewarm-", ignore_cleanup_errors=True) as tmp:
+    tmp_p = Path(tmp)
+    pyproj = subprocess.check_output(
+        ["git", "-C", str(repo), "show", f"{target_ref}:pyproject.toml"], text=True, encoding="utf-8"
+    )
+    (tmp_p / "pyproject.toml").write_text(_without_release_age(pyproj), encoding="utf-8")
+    (tmp_p / "uv.lock").write_bytes(subprocess.check_output(
+        ["git", "-C", str(repo), "show", f"{target_ref}:uv.lock"]
+    ))
+    import re, tomllib
+    def extra_key(name):
+        return re.sub(r"[-_.]+", "-", name).lower()
+    declared = tomllib.loads(pyproj).get("project", {}).get("optional-dependencies", {})
+    declared_by_key = {extra_key(k): k for k in declared}
+    kept, dropped = [], []
+    for e in extras:
+        key = extra_key(e)
+        if key in declared_by_key:
+            kept.append(declared_by_key[key])
+        else:
+            dropped.append(e)
+    if dropped:
+        print(f"[A3] skipping extras the target tree no longer declares: {dropped}", flush=True)
+    if not kept and "all" in declared_by_key:
+        kept = ["all"]
+        print("[A3] no carried extras remain; using extra all", flush=True)
+    u_env = dict(os.environ, UV_PYTHON=str(py_bin), UV_PROJECT_ENVIRONMENT=str(tmp_p / "venv"),
+                 UV_CACHE_DIR=str(cache_dir), UV_PYTHON_DOWNLOADS="never",
+                 UV_INDEX_URL="https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/")
+    subprocess.run(
+        [str(uv_bin), "venv", "--relocatable", "--no-project", "--no-config", "--python", str(py_bin), str(tmp_p / "venv")],
+        env=u_env, check=True, capture_output=True,
+    )
+    cmd = [str(uv_bin), "sync", "--frozen", "--all-packages", "--python", str(py_bin),
+           "--no-install-project", "--no-install-package", "hermes-agent"]
+    for e in sorted(set(kept)):
+        cmd += ["--extra", e]
+    r_off = subprocess.run([*cmd, "--offline"], cwd=str(tmp_p), env=u_env, capture_output=True, text=True)
+    if r_off.returncode == 0:
+        print("[A3] Python uv cache verified (--offline sync rc=0)", flush=True)
+    else:
+        t0 = time.time()
+        r_on = subprocess.run(cmd, cwd=str(tmp_p), env=u_env, capture_output=True, text=True, timeout=300)
+        if r_on.returncode != 0:
+            print(f"[A3] ERROR: uv sync prewarm failed: {r_on.stderr[-400:]}", flush=True)
+            sys.exit(3)
+        r_off2 = subprocess.run([*cmd, "--offline"], cwd=str(tmp_p), env=u_env, capture_output=True, text=True)
+        print(f"[A3] Prewarmed Python uv cache in {time.time()-t0:.1f}s (offline verify rc={r_off2.returncode})", flush=True)
+        if r_off2.returncode != 0:
+            sys.exit(3)
+
+desk_pkg = json.loads(subprocess.check_output(
+    ["git", "-C", str(repo), "show", f"{target_ref}:apps/desktop/package.json"], text=True
+))
+e_ver = desk_pkg.get("devDependencies", {}).get("electron")
+if e_ver:
+    fname = f"electron-v{e_ver}-win32-x64.zip"
+    m_dir = f"https://cdn.npmmirror.com/binaries/electron/v{e_ver}"
+    g_dir = f"https://github.com/electron/electron/releases/download/v{e_ver}"
+    e_cache = Path(os.environ["LOCALAPPDATA"]) / "electron" / "Cache"
+    m_dest = e_cache / hashlib.sha256(m_dir.encode()).hexdigest() / fname
+    g_dest = e_cache / hashlib.sha256(g_dir.encode()).hexdigest() / fname
+    if m_dest.is_file() and g_dest.is_file():
+        print(f"[A4] Electron v{e_ver} zip already cached (version unchanged is not a mirror-injection proof)", flush=True)
+    else:
+        t0 = time.time()
+        req_sha = urllib.request.Request(f"{m_dir}/SHASUMS256.txt", headers={"User-Agent": "hermes-weaknet-update"})
+        shasums = urllib.request.urlopen(req_sha, timeout=20).read().decode("utf-8")
+        exp_sha = next((l.split()[0].strip() for l in shasums.splitlines() if fname in l), None)
+        if not exp_sha:
+            print("[A4] ERROR: SHASUMS256.txt has no entry for the zip. Stop. Cache not written.", flush=True)
+            sys.exit(4)
+        m_dest.parent.mkdir(parents=True, exist_ok=True)
+        g_dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp_z = m_dest.with_suffix(".tmp")
+        h = hashlib.sha256()
+        with urllib.request.urlopen(urllib.request.Request(f"{m_dir}/{fname}", headers={"User-Agent": "hermes-weaknet-update"}), timeout=180) as resp, open(tmp_z, "wb") as f:
+            while chunk := resp.read(1024 * 1024):
+                f.write(chunk)
+                h.update(chunk)
+        if h.hexdigest() != exp_sha:
+            tmp_z.unlink(missing_ok=True)
+            print("[A4] ERROR: Electron SHA256 mismatch", flush=True)
+            sys.exit(4)
+        tmp_z.replace(m_dest)
+        shutil.copy2(m_dest, g_dest)
+        print(f"[A4] Prewarmed Electron v{e_ver} zip in {time.time()-t0:.1f}s", flush=True)
+'@
+
+$tmpPy = Join-Path $HermesHome "hermes-weaknet-prewarm-$PID.py"
+Set-Content -LiteralPath $tmpPy -Value $pyPrewarm -Encoding UTF8
+& $PyExe -I $tmpPy $Root $Branch $BatchSize $Segment 2>&1 | ForEach-Object { Log ("  prewarm| " + $_) }
+$prewarmCode = $LASTEXITCODE
+Remove-Item -LiteralPath $tmpPy -ErrorAction SilentlyContinue
+
+if ($prewarmCode -ne 0) {
+    Log "STOP: prewarm not green (exit $prewarmCode). Desktop not stopped."
+    Exit-Script $prewarmCode
+}
+Log "prewarm checks passed (missing_blobs=0). This is not a finished update and not an offline switch."
+
+if (-not $Apply) {
+    Log "=== prewarm only. No checkout, no Hermes stop, no hermes update. ==="
+    Exit-Script 0
+}
+
+Log "--- Apply: stop Hermes desktop ---"
+$holders = @(Get-Process Hermes -ErrorAction SilentlyContinue)
+if ($holders.Count -gt 0) {
+    Log ("Hermes.exe count=" + $holders.Count)
+    foreach ($p in $holders) {
+        try { [void]$p.CloseMainWindow() } catch {}
+    }
+    Start-Sleep -Seconds 3
+    $holders = @(Get-Process Hermes -ErrorAction SilentlyContinue)
+    if ($holders.Count -gt 0) {
+        Log "Hermes.exe still running after close request. Stop. Not force-killing a wider set."
+        Exit-Script 1
+    }
+}
+$left = @(Get-Process Hermes -ErrorAction SilentlyContinue)
+if ($left.Count -gt 0) {
+    Log "Hermes.exe still running. Stop."
+    Exit-Script 1
+}
+
+Set-Location -LiteralPath $Root
+$envKeysToClean = @(
+    'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0',
+    'UV_INDEX_URL', 'UV_HTTP_TIMEOUT', 'npm_config_registry',
+    'electron_mirror', 'electron_builder_binaries_mirror'
+)
+$Env:UV_INDEX_URL = $PypiMirror
+$Env:UV_HTTP_TIMEOUT = '120'
+$Env:npm_config_registry = $NpmMirror
+$Env:electron_mirror = $ElectronMirror
+$Env:electron_builder_binaries_mirror = $ElectronBuilderMirror
+
+$code = 1
+$RepoPrefix = 'https://github.com/NousResearch/hermes-agent'
+for ($attempt = 1; $attempt -le $GitMirrors.Count; $attempt++) {
+    $m = $GitMirrors[$attempt - 1]
+    $Env:GIT_CONFIG_COUNT = '1'
+    $Env:GIT_CONFIG_KEY_0 = "url.${m}NousResearch/hermes-agent.insteadOf"
+    $Env:GIT_CONFIG_VALUE_0 = $RepoPrefix
+    Log ("attempt $attempt via $m ; insteadOf limited to $RepoPrefix")
+    & $HermesCli update --yes --branch $Branch --keep-stash 2>&1 | ForEach-Object { Log ("  | " + $_) }
+    $code = $LASTEXITCODE
+    if ($code -eq 0) { break }
+    if ($attempt -lt $GitMirrors.Count) { Start-Sleep -Seconds 15 }
+}
+if ($code -ne 0) {
+    Log "STOP: mirror attempts failed. Not falling through to the upstream host."
+}
+foreach ($k in $envKeysToClean) {
+    Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue
+}
+Log ("update exit = " + $code)
+Log "--- restart gateway with a clean environment ---"
+& $HermesCli -p default gateway restart --yes 2>&1 | ForEach-Object { Log ("  gw| " + $_) }
+& $HermesCli --version 2>&1 | ForEach-Object { Log ("  version| " + $_) }
+if (Test-Path -LiteralPath $Exe) {
+    Start-Process -FilePath $Exe
+    Log "relaunched desktop"
+}
+Log "=== apply finished ==="
+Exit-Script $code
