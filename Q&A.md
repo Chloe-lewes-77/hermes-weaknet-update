@@ -86,6 +86,18 @@ This is a scope boundary, not a claim that temporary pack files are always harml
 5. **Apply — downloads during the native update**
    - Files that may be downloaded during Apply under injected settings such as `npm_config_registry` and `electron_builder_binaries_mirror` are not covered by the wrapper's current SHA-256 check.
 
+### Electron artifact cache copying
+
+**Current implementation status:** During A4 prewarm, whether invoked by `-PrewarmOnly` or as part of `-Apply`, if either the mirror-derived cache location or the official-URL-derived cache location is missing the Electron ZIP, the wrapper downloads the ZIP and `SHASUMS256.txt` from the same npmmirror directory. After the downloaded ZIP matches the expected SHA-256, the wrapper replaces the mirror-derived cache file with the downloaded temporary file, then copies the resulting mirror-derived cache file to the official-URL-derived cache location using `shutil.copy2`.
+
+This means that the wrapper also downloads again and writes to the official-URL-derived cache location when only that location is missing, even if the mirror-derived cache file already exists. Conversely, when the mirror-derived location is missing but the official-URL-derived location already contains a ZIP, the download and copy can overwrite that existing official-URL-derived cache file. The copy is not followed by a separate hash check of the destination file.
+
+**Open decision:** Whether this copying behavior should be retained or changed remains undecided. The open item concerns how to handle an existing behavior, not whether to introduce a future feature. No implementation change is established by this decision record.
+
+**Remaining risk:** The copied artifact in the official-URL-derived cache location has only been verified against the expected hash obtained through the same mirror path. A later update that uses the official URL without the mirror configuration may reuse this cached artifact without independently establishing its official origin. This risk must be documented and included in the feedback to upstream.
+
+This record does not change the component-by-component evaluation of verification mechanisms established in the integrity-check policy, or the authorization boundary established by the weak-network availability trade-off.
+
 ### Responsibility and future changes
 
 - Do not describe all of the above mechanisms as SHA-256 checks performed by the wrapper. State which component performs each check and what it actually covers.
