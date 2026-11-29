@@ -115,13 +115,13 @@ Anything else non-zero, including a Python traceback reported as exit 1, is a st
 
 ## Update target branch and channel boundary
 
-**Decision principle:** the wrapper defaults to Hermes's mainline `main` for both prewarm and Apply. It does not inspect or infer the update channel currently configured by the local installation, and it does not proactively take responsibility for supporting custom branches or third-party forks.
+**Decision principle:** the wrapper itself defaults to `main` for both prewarm and Apply. It does not inspect or infer the update channel currently configured by the local installation.
 
 1. **Default target:** `$Branch` defaults to `main`. When the parameter is omitted, prewarm and Apply use the same `main` value. This default is selected by the wrapper itself; it is not derived from the installation's current update-channel configuration.
 
 2. **No discovery or preservation of the current channel:** the wrapper does not query, infer, or preserve the update channel currently used by the installed Hermes instance. It does not change its target automatically because the installation may currently use another channel.
 
-3. **Explicit alternative target:** users who want to target `stable` or another branch must explicitly pass `-Branch` when invoking the script. The wrapper does not detect and switch to such a target automatically. Explicitly supplying another branch does not constitute a compatibility guarantee for arbitrary custom branches or third-party forks.
+3. **Explicit alternative target:** users who want to target `stable` or another branch in the official `NousResearch/hermes-agent` repository must explicitly pass `-Branch` when invoking the script. The wrapper does not detect and switch to such a target automatically. An explicitly supplied branch name still refers to a branch in the official `NousResearch/hermes-agent` repository; `-Branch` does not change the remote repository. Explicitly supplying another branch does not constitute a compatibility guarantee for every branch.
 
 4. **Parameter boundary:** the same `$Branch` string is used to query the Git ref during prewarm and is passed to the Hermes native update command. This documents the parameter flow only; it does not establish that every Hermes update channel is always equivalent to tracking a Git branch with the same name.
 
