@@ -109,6 +109,20 @@ This record does not change the component-by-component evaluation of verificatio
 
 **Security boundary:** a hash match establishes consistency with the expected value that was used. What that match means depends on the origin and trustworthiness of the expected value. A matching hash alone is not proof that an artifact is an authentic official release.
 
+## Private interface dependency checks
+
+The wrapper depends on private Hermes interfaces. Before executing any steps that rely on these interfaces, it must check that every module and imported name actually required by the wrapper can be imported.
+
+If a required module or name is unavailable, the wrapper must stop with a clear error explaining that it depends on non-public interfaces.
+
+This is an existence check only. It does not inspect function signatures, parameter counts, internal object shapes, or runtime behavior. It does not use Hermes version numbers as a check or define a tested version range.
+
+Documentation may record the Hermes version actually exercised during testing. This is a record of the test performed, not part of the interface check and not a definition of a tested version range.
+
+If a required name still exists but its signature or behavior has changed, the check may still pass. Such incompatibilities may only become apparent when the relevant code is actually called. This limitation is accepted by this policy.
+
+**Current implementation status:** The script does not currently perform an independent preflight check for these private interface dependencies. Imports are encountered during the relevant prewarm stages, so a missing module or name may currently surface as a Python import exception after earlier stages have already run.
+
 ## Exit codes worth acting on
 
 | Code | Meaning | What to do |
