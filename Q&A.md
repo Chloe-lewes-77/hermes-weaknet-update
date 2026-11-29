@@ -50,7 +50,7 @@ The script now skips extras the target tree does not declare, and writes their n
 | 3 | Python dependency prewarm failed | Read the `[A3]` line. A removed extra is skipped; any other uv error is a real stop. |
 | 4 | Electron zip hash missing or mismatched | Stop. The cache was not written. |
 | 5 | Live tip moved after a valid pin | Run the same command once. If it is 5 again, stop. |
-| 6 | Local history was not found on the target branch within the walked commits | Stop. Do not fetch the tip in one shot. |
+| 6 | Local history was not found on the target branch within 30 pages (3000 commits) | Stop. Do not fetch the tip in one shot. |
 | 7 | Could not pin, or the commit list did not start at the pin | Stop. Do not fall back to one big fetch. |
 | 9 | Another instance holds the lock | Stop. Do not delete the lock of a running copy. |
 
