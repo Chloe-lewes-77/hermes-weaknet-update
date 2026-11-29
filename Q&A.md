@@ -40,6 +40,22 @@ Recorded extras from the current install can outlive the tree. Passing a removed
 
 The script now skips extras the target tree does not declare, and writes their names in the log. Do not add the extra back into the target project to make the sync pass.
 
+## Git temporary pack files (`tmp_*`)
+
+Git may create temporary pack files under `.git/objects/pack/` while a fetch receives and processes objects. The wrapper does not create these `tmp_*` files itself. In this script, both the A0 `fetch_sha` path and the A1 missing-blob batch-fetch path can cause Git to write pack data. A0 mainly fetches commit/history objects; A1 mainly fetches blobs. These are descriptions of the intended fetch work, not guarantees that a pack contains only one object type.
+
+When a fetch completes normally, Git installs the resulting pack under its normal pack name. If a fetch is interrupted, times out, fails, or its process is terminated while pack data is being received or processed, temporary files may remain. A leftover `tmp_*` file must not be treated as a verified, usable pack.
+
+Both fetch paths set `gc.auto=0` and `maintenance.auto=false`. Those settings disable automatic maintenance for those Git commands; they do not prevent Hermes, the Gateway, another Git process, or a manually started Git command from accessing the same object database.
+
+The filename, age, and size of a `tmp_*` file do not establish which process created it, whether that process has finished, or whether the file is still in use. The wrapper's own instance lock does not lock out unrelated Git processes.
+
+**Confirmed handling principle:** this wrapper does not take responsibility for deciding the ownership or lifecycle of unknown temporary pack files. It must not proactively delete, move, or otherwise take over `tmp_*` files whose ownership and lifecycle it cannot establish. A failed or interrupted prewarm remains a failed prewarm; do not try to make it green by cleaning up files in the shared Git object database.
+
+This is a scope boundary, not a claim that temporary pack files are always harmless or that Git will always clean them up. The wrapper is a weak-network prewarm tool, not a Git object-database repair or garbage-collection manager.
+
+**Current implementation status:** the current `hermes_update.ps1` still contains an A1 loop that unconditionally deletes every `.git/objects/pack/tmp_*` entry before checking missing blobs. That code conflicts with the handling principle documented above. This Q&A entry records the confirmed decision; it does not claim that the script has already been changed. The implementation change is intentionally left for a separately reviewed step.
+
 ## Exit codes worth acting on
 
 | Code | Meaning | What to do |
