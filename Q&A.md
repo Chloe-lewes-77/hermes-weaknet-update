@@ -80,7 +80,7 @@ This is a scope boundary, not a claim that temporary pack files are always harml
 
 4. **A3 — uv**
    - The wrapper first runs `uv sync` with `--frozen --offline`. If that succeeds, the offline check is considered passed and no network download is attempted in this path.
-   - If the first offline run fails, the wrapper retries the same sync command without `--offline`. The environment sets `UV_INDEX_URL` to the Tsinghua Tuna PyPI mirror, so this retry may download packages from that mirror. The wrapper then runs the command again with `--offline` and uses that final exit code to decide whether the prewarm passed.
+   - If the first offline run fails, the wrapper retries the same sync command without `--offline`. The environment sets `UV_INDEX_URL` to the Tsinghua Tuna PyPI mirror, so this retry may download packages from that mirror. If this online retry fails, the script exits 3 immediately; only if it succeeds does the wrapper run the command again with `--offline` and use that final exit code to decide whether the prewarm passed.
    - The wrapper does not itself calculate SHA-256 for these uv artifacts. Whether uv verifies downloaded artifacts against hashes in `uv.lock`, and how that verification applies to cache hits, has not been verified for this project. Do not describe A3 as a confirmed wrapper-level SHA-256 file-checking path, and do not infer from this note that uv performs no such checks.
 
 5. **Apply — downloads during the native update**
