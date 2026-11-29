@@ -56,6 +56,47 @@ This is a scope boundary, not a claim that temporary pack files are always harml
 
 **Current implementation status:** the current `hermes_update.ps1` still contains an A1 loop that unconditionally deletes every `.git/objects/pack/tmp_*` entry before checking missing blobs. That code conflicts with the handling principle documented above. This Q&A entry records the confirmed decision; it does not claim that the script has already been changed. The implementation change is intentionally left for a separately reviewed step.
 
+## Existing integrity checks: scope, ownership, and evolution
+
+**Decision principle:** retain or replace integrity checks based on their actual purpose, trust basis, maintenance cost, and component ownership. The fact that a check exists today does not make it a permanent requirement; a lack of uniformity does not by itself justify removing it or adding a duplicate wrapper-level check.
+
+### Current implementation and verified behavior
+
+1. **A4 — Electron ZIP**
+   - The wrapper computes SHA-256 only when it actually downloads the Electron ZIP. It obtains the expected value from `SHASUMS256.txt` in the same `cdn.npmmirror.com` version directory.
+   - A mismatch deletes the temporary download and exits with code 4.
+   - When the target files are already present in both the mirror-cache and official-cache paths, the script skips the download and does not recompute the hash.
+   - The expected hash and ZIP come from the same mirror. This can detect transfer corruption or inconsistency with that mirror's checksum list, but it is not an independent proof of official origin or authenticity.
+
+2. **A2 — Hermes PM tools**
+   - The wrapper does not calculate SHA-256 itself. It delegates downloads to Hermes PM's `store.fetch_many`.
+   - In the inspected Hermes revision `bc66a6e`, `pm/store.py` and `pm/downloader.py` show that downloaded files are checked against the SHA-256 values pinned in the target commit's `pm/lock.json`.
+   - The wrapper skips this fetch path when the `fetch-<sha256>` directory already exists or the installed version is already the target version. The wrapper does not re-hash cached files on those skip paths.
+   - The lock-file value is a separately recorded expected value relative to the downloaded package file, but the target commit containing that lock file may itself have been fetched through a mirror. This does not independently establish the authenticity of the target commit or its source.
+
+3. **A0 / A1 — Git objects**
+   - These paths rely on Git object IDs and checks such as `have(sha)` and `missing_blobs=0` to assess object availability and completeness.
+   - They do not constitute a wrapper-computed SHA-256 checksum of the downloaded pack files.
+
+4. **A3 — uv**
+   - The wrapper first runs `uv sync` with `--frozen --offline`. If that succeeds, the offline check is considered passed and no network download is attempted in this path.
+   - If the first offline run fails, the wrapper retries the same sync command without `--offline`. The environment sets `UV_INDEX_URL` to the Tsinghua Tuna PyPI mirror, so this retry may download packages from that mirror. If this online retry fails, the script exits 3 immediately; only if it succeeds does the wrapper run the command again with `--offline` and use that final exit code to decide whether the prewarm passed.
+   - The wrapper does not itself calculate SHA-256 for these uv artifacts. Whether uv verifies downloaded artifacts against hashes in `uv.lock`, and how that verification applies to cache hits, has not been verified for this project. Do not describe A3 as a confirmed wrapper-level SHA-256 file-checking path, and do not infer from this note that uv performs no such checks.
+
+5. **Apply — downloads during the native update**
+   - Files that may be downloaded during Apply under injected settings such as `npm_config_registry` and `electron_builder_binaries_mirror` are not covered by the wrapper's current SHA-256 check.
+
+### Responsibility and future changes
+
+- Do not describe all of the above mechanisms as SHA-256 checks performed by the wrapper. State which component performs each check and what it actually covers.
+- Do not claim that every download, cache hit, or Apply-stage artifact is SHA-256 verified.
+- Prefer the integrity mechanisms owned by the component responsible for the relevant download or object store. Do not duplicate them in the wrapper merely to make the implementation look uniform.
+- An existing check is not automatically permanent: assess whether it remains useful and proportionate to its trust basis, operational cost, and maintenance burden. Equally, do not remove an existing check merely because it is not a uniform wrapper-level mechanism.
+- When an applicable, stable, and better-founded upstream verification mechanism becomes available, evaluate whether to switch the relevant component to that mechanism. This is a component-by-component decision, not an automatic migration requirement; do not require every component to adopt one universal mechanism.
+- The wrapper does not maintain cross-version SHA fingerprints, track content changes between releases, or independently certify upstream authenticity or software supply-chain integrity.
+
+**Security boundary:** a hash match establishes consistency with the expected value that was used. What that match means depends on the origin and trustworthiness of the expected value. A matching hash alone is not proof that an artifact is an authentic official release.
+
 ## Exit codes worth acting on
 
 | Code | Meaning | What to do |
