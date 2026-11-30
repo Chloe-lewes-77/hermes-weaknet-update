@@ -39,7 +39,7 @@ The run log is `hermes-weaknet-update.log` in the install root, not beside this 
 
 ## Scope that has been run
 
-All three runs were performed on the same Windows machine, with a `blob:none` clone. The first two used an earlier, unpublished version of the tool; the third used this repository's revision. A shared machine reduces environmental differences, but it does not establish that the earlier code and this revision behave identically. The first two runs document successful historical use of an earlier, unpublished version. They are not tests of the exact published revision.
+All three runs were performed on the same Windows machine and in the same runtime environment, using a `blob:none` clone. The first two used an earlier, unpublished version of the tool; the third used this repository's revision. A shared machine reduces environmental differences, but it does not establish that the earlier code and this revision behave identically. The first two runs document successful historical use of an earlier, unpublished version. They are not tests of the exact published revision.
 
 | Date | Tool stage | Hermes update span | Result |
 | --- | --- | --- | --- |
