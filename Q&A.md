@@ -68,13 +68,15 @@ The acknowledgement text must describe the actual result of that run's Git and P
 - This does not modify the user's or system's PATH, or global or repository `gitconfig`.
 - The acknowledgement must accurately state whether the script restores its process PATH before exit. Under the current implementation it does not. If `-Apply` launches the desktop application, that application may inherit the process environment; this has not been tested.
 
+This acknowledgement covers only the described changes to the current process's `PATH`; it does not authorize any handling or disposition of `tmp_*` files.
+
 The acknowledgement is an active confirmation, not a requirement for a particular UI control. It must not be pre-accepted, must be obtained again on every run, and must not be bypassable through any command-line parameter or environment variable. Declining it exits without proceeding and must not overwrite an existing log.
 
 The current BAT behavior of proceeding to `-PrewarmOnly` after any key is pressed is not this acknowledgement. This acknowledgement is also separate from any later YES confirmation associated with the Apply flow.
 
 ### Recording and reporting `tmp_*` changes
 
-After the execution lock has been acquired and before prewarm begins, the script must record a baseline of files matching `tmp_*` under `hermes-agent\\.git\\objects\\pack\\`.
+After the execution lock has been acquired and before prewarm begins, the script must record a baseline of files matching `tmp_*` under `hermes-agent\.git\objects\pack\`.
 
 This is a state snapshot only. It does not change the existing handling principle above and does not authorize the script to delete, move, back up, restore, modify, or otherwise take over any of these files.
 
@@ -85,7 +87,7 @@ If a baseline was recorded, every exit path on which the script's own cleanup lo
 
 The report must include filenames sufficient for the user to identify the affected files. A local log may include their paths. Public Q&A examples must not expose personal machine paths.
 
-These are observations of the difference between two snapshots, not claims about who created or removed a file, or why it changed. The comparison cannot establish that no file was created and deleted between snapshots, or that all concurrent file activity was observed. If the process is forcibly terminated before its cleanup logic can run, the final comparison and report cannot be guaranteed.
+These are observations of the difference between two snapshots, not claims about who created or removed a file, or why it changed. The comparison cannot establish that no file was created and deleted between snapshots, that the contents of files present in both snapshots remained unchanged, or that all concurrent file activity was observed. If the process is forcibly terminated before its cleanup logic can run, the final comparison and report cannot be guaranteed.
 
 ### Current implementation status
 
