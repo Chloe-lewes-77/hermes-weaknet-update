@@ -292,3 +292,60 @@ The wrapper does not redact output before writing it to its local log. The publi
 
 When a run reaches log initialization, the wrapper replaces the previous log with a new run header. Messages written afterward are appended to that run's log. Logs are therefore whole-file overwritten between initialized runs, not accumulated by appending one run after another.
 
+## Run status and console language
+
+The wrapper provides a simple run-status display so the user can see that a run has started and how much wall-clock time has passed. This is time feedback, not a progress or health-monitoring system. It does not change the existing success, failure, or cleanup rules.
+
+### Display
+
+When a run has started executing, the wrapper prints:
+
+`In progress...`
+
+During the run, it prints elapsed wall-clock time in the form:
+
+`Elapsed: 00:02:35`
+
+The example `00:02:35` is a format illustration only. The value is hours, minutes, and seconds since the timer started. The line is appended as a new line about every 15 seconds. The wrapper must not overwrite the same console line, and must not rewrite, suppress, or invent progress for native Git or Hermes output. The same elapsed lines are written to the existing run log at the same interval. The wrapper does not create a separate progress log.
+
+`Elapsed` reports only that time has passed. It does not represent network activity, work completed, or remaining work. A steadily increasing elapsed time is not evidence that a network request is making progress. The wrapper does not display a percentage, an estimated time of arrival, a stage percentage, remaining time, or object-level progress.
+
+### Completion and stop wording
+
+If the wrapper normally completes the planned flow for this run, it prints:
+
+`Completed. Press any key to exit...`
+
+If the flow fails, is aborted, or does not complete, it prints:
+
+`Stopped. Press any key to exit...`
+
+`Completed` must use the same success-path determination already documented for this wrapper. It must not be printed merely because cleanup or other trailing code has finished running. It must not be interpreted as an independent verification that the installation is healthy or internally consistent. This is the same boundary already recorded under completion wording for `=== apply finished ===` and for `hermes update` exit code 0.
+
+`Stopped` covers a failed, aborted, or incomplete flow, including the Apply failure path. The failure path must not print `Completed`, and must not print `=== apply finished ===`.
+
+These `Completed` / `Stopped` lines, including `Press any key to exit...`, are added at existing pause-and-exit prompts. The wrapper must not introduce a new key-press wait on invocation paths that currently exit immediately.
+
+### Timer
+
+The timer starts when the wrapper actually begins executing the planned work, after any startup acknowledgement wait. Time spent waiting for that acknowledgement is not included. The startup acknowledgement itself is a confirmed rule; it is not yet implemented in the current public script. This timer rule is a principle for the future implementation and must not be described as current script behavior.
+
+The timer must be stopped when the wrapper enters failure-path cleanup. The timer must not delay, block, or otherwise affect clearing the temporary environment variables or restarting the Gateway.
+
+### Console language and encoding
+
+Runtime interactive prompts, and log lines and error messages written by the wrapper, use English. The wrapper must not add an encoding-compatibility layer in order to support Chinese console or log text.
+
+`README` and the Q&A documents remain available in English and Simplified Chinese. They are documentation and are not subject to this console-language rule.
+
+Before an encoding problem is treated as resolved, the script file encoding, the PowerShell console encoding, and the way output is written must be inspected. Replacing Chinese text with English is not, by itself, sufficient to conclude that other output problems are resolved.
+
+The inspection must also include prompts that follow the system language, especially `pause` in the batch launcher. If garbled text comes from a localized system prompt, the wrapper should use an English prompt and a key wait that does not print the system-localized message. That change is not an encoding-compatibility layer.
+
+Native output from Git, Hermes, and Python continues to be passed through unchanged. The wrapper does not re-encode or translate that output.
+
+### Current implementation status
+
+At script revision `ba37bbf5e968`, the public `hermes_update.ps1` and `hermes_update.bat` files are UTF-8 without a BOM and contain only ASCII text. Wrapper-authored console and log messages in those files are already English. The scripts do not implement `In progress...`, periodic `Elapsed` lines, or `Completed` / `Stopped` wording. The batch launcher uses `pause`, which may print a system-localized prompt. The PowerShell script exits without its own key-press wait; the two `pause` prompts are in the `.bat` launcher, which runs `-PrewarmOnly` only. Direct `-Apply` invocations are not covered by those pauses.
+
+The Apply failure path at this revision still emits `=== apply finished ===`, which already violates the confirmed failure-path rules and must not be used as the criterion for `Completed`.
