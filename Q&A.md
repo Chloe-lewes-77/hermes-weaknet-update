@@ -222,11 +222,21 @@ This clarification does not change the separately documented `tmp_*` handling po
 
 ### Wrapper-owned Apply failure handling
 
-The boundary above does not remove the wrapper's responsibility for handling its own failed Apply flow accurately. When the Apply operation fails, the wrapper must not emit `=== apply finished ===` as though the update completed successfully, and must not relaunch the desktop application.
+The wrapper is responsible for cleaning up temporary process-environment variables that it injected for the current Apply operation. This cleanup is distinct from repairing or restoring the Hermes installation. The cleanup set does not include `PATH`; its handling remains governed by the separate PATH policy.
 
-This is a wrapper-owned failure-handling rule. It does not require the wrapper to repair or restore the Hermes installation. This rule does not define whether the wrapper restarts the Gateway or runs `--version` after an Apply failure; it neither requires nor prohibits those actions.
+When `hermes update` returns a non-zero exit code, the wrapper must:
 
-**Current implementation status:** At script revision `ba37bbf5e968`, after the mirror attempts fail, the Apply path still continues through its existing tail: it clears temporary environment variables, restarts the Gateway, runs version verification, launches the desktop application if the executable exists, emits `=== apply finished ===`, and exits with the update exit code. The required failure-path behavior above has not yet been implemented.
+1. Clear the temporary environment variables it injected for Apply.
+2. Restart the Gateway after that cleanup, so a transitional Gateway process that may have inherited mirror-rewrite settings is replaced with one started from the cleaned environment.
+3. Return the original `hermes update` exit code, regardless of the Gateway restart result.
+
+The Gateway restart is environment cleanup, not installation recovery, repair, or a health check. If the update has left the installation partially updated—for example, with code changed but dependency installation incomplete—the Gateway may fail to start or may start with incomplete functionality. That possibility does not change the Apply failure result and does not make the wrapper responsible for repairing the installation.
+
+The failure path must not run `hermes --version`, relaunch the desktop application, or emit `=== apply finished ===`. A version string or command output is not evidence that the code and dependencies are consistent.
+
+**Completion wording:** `hermes update` returning exit code 0 means only that the native Hermes update command reported success; it is not an independent verification by the wrapper that the installation is healthy or internally consistent. The wrapper may retain version output as logging on the success path, but must not describe that output as verification or use it as an independent verification gate. The marker `=== apply finished ===` is reserved for an Apply flow that reaches its success-path completion after the native update command reports success. It does not mean that the wrapper has independently verified installation health or consistency.
+
+**Current implementation status:** At script revision `ba37bbf5e968`, after both mirror attempts fail, the Apply path clears the temporary environment variables, restarts the Gateway, runs `hermes --version` and records its output, launches the desktop application if the executable exists, emits `=== apply finished ===`, and exits with the `hermes update` exit code. The Gateway restart and `--version` exit codes do not change the Apply result. The recorded version output is not a verification gate. The current failure path therefore still violates the confirmed rules: it must not run `--version`, relaunch the desktop application, or emit the completion marker after an update failure.
 
 
 ## Operational behavior and known limits
