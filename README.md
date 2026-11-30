@@ -39,9 +39,15 @@ The run log is `hermes-weaknet-update.log` in the install root, not beside this 
 
 ## Scope that has been run
 
-An earlier wrapper, on one Windows machine with a `blob:none` clone, completed `hermes update` twice. Those runs are not this tree.
+All three runs were performed on the same Windows machine, with a `blob:none` clone. The first two used an earlier, unpublished version of the tool; the third used this repository's revision. A shared machine reduces environmental differences, but it does not establish that the earlier code and this revision behave identically. The first two runs document successful historical use of an earlier, unpublished version. They are not tests of the exact published revision.
 
-This tree's `-PrewarmOnly` path passed on one Windows machine. A later `-Apply` run on that machine also completed. During the completed run, prewarm found 3 missing commits in 1 segment, the tip recheck matched, and the target tree was verified with `missing_blobs=0`. `hermes update --yes --branch main --keep-stash` returned 0. The installed version changed from `v0.23.4+781.gf88d579` to `v0.23.5+420.gbc66a6e`; the resulting repository HEAD and both install stamps matched the target commit.
+| Date | Tool stage | Hermes update span | Result |
+| --- | --- | --- | --- |
+| 23 November 2026 | Earlier, unpublished version | `v0.23.1` → `v0.23.3+984.g0f602c5` | `hermes update` returned 0 |
+| 27 November 2026 | Earlier, unpublished version | `v0.23.3+984.g0f602c5` → `v0.23.4+781.gf88d579` | `hermes update` returned 0; fast-forward of 940 commits |
+| 29 November 2026 | This repository's revision | `v0.23.4+781.gf88d579` → `v0.23.5+420.gbc66a6e` | `hermes update` returned 0 |
+
+On 29 November 2026, this repository's `-PrewarmOnly` path passed on that same machine. A later `-Apply` run also completed. During the completed run, prewarm found 3 missing commits in 1 segment, the tip recheck matched, and the target tree was verified with `missing_blobs=0`. `hermes update --yes --branch main --keep-stash` returned 0. The installed version changed from `v0.23.4+781.gf88d579` to `v0.23.5+420.gbc66a6e`; the resulting repository HEAD and both install stamps matched the target commit.
 
 A read-only check of the replacement gateway process created by the completed run found none of the wrapper's temporary Git, Python-package, npm, Electron, or Electron Builder variables, including `electron_builder_binaries_mirror`. The environment of the transitional gateway was not captured before the restart, so this observation covers the replacement gateway only.
 
