@@ -227,3 +227,39 @@ The boundary above does not remove the wrapper's responsibility for handling its
 This is a wrapper-owned failure-handling rule. It does not require the wrapper to repair or restore the Hermes installation. This rule does not define whether the wrapper restarts the Gateway or runs `--version` after an Apply failure; it neither requires nor prohibits those actions.
 
 **Current implementation status:** At script revision `ba37bbf5e968`, after the mirror attempts fail, the Apply path still continues through its existing tail: it clears temporary environment variables, restarts the Gateway, runs version verification, launches the desktop application if the executable exists, emits `=== apply finished ===`, and exits with the update exit code. The required failure-path behavior above has not yet been implemented.
+
+
+## Operational behavior and known limits
+
+### Blob batch accounting and final verification
+
+During A1, a blob batch is removed from the pending list only when the corresponding Git fetch command returns exit code 0. A non-zero result leaves the batch pending for the retry logic.
+
+A zero exit code is the result of that fetch command; it is not a separate, per-object proof that every requested blob is present and usable. After all batches have been processed, the wrapper performs one final missing-blob check. If blobs are still missing, the prewarm fails.
+
+The final check is authoritative for the wrapper's A1 completeness decision. The wrapper does not repeat a full missing-blob check after every successful batch.
+
+### Hermes desktop process detection
+
+Before Apply, the wrapper uses `Get-Process Hermes` to identify running Hermes desktop processes. This matches by process name, not by comparing each process executable path with the executable under the selected installation root.
+
+Consequently, the check does not establish that a matching process belongs to the installation being updated. A same-named Hermes process from another installation may also be detected and receive the close-window request. The wrapper must not describe this check as identifying only the current installation's desktop process.
+
+### Instance lock: known limitation
+
+The wrapper's lock file is a best-effort coordination mechanism for ordinary sequential invocations, not a guaranteed race-free mutual-exclusion primitive. The current implementation checks for an existing lock and its recorded PID, then writes the current PID to the lock file in separate operations. The check and creation are not atomic, so two nearly simultaneous invocations may both pass the check before either writes its lock.
+
+The script expects the first line of the lock file to contain a PID consisting only of digits. If the first line is not purely numeric, the current implementation treats the lock as stale and deletes it. This is distinct from PID reuse: a reused PID can make a stale lock appear active, whereas a non-numeric first line is treated as expired without checking whether a process is associated with it.
+
+The PID check establishes only whether a process with that PID currently exists; it does not verify that the process is the wrapper instance that created the lock. A stale lock may remain after abnormal termination, and PID reuse can make a stale lock appear active.
+
+The lock coordinates wrapper instances only. It does not lock out Hermes, the Gateway, unrelated Git processes, or manual operations against the shared repository and object database. Do not describe it as providing general concurrent-access safety.
+
+### Log and diagnostic output handling
+
+The wrapper does not redact output before writing it to its local log. The public script currently has no `-Doctor` option and does not invoke Doctor. If Doctor output is ever written through the wrapper, it is likewise not redacted. This describes output handling only and is not a privacy guarantee.
+
+### Log lifecycle
+
+When a run reaches log initialization, the wrapper replaces the previous log with a new run header. Messages written afterward are appended to that run's log. Logs are therefore whole-file overwritten between initialized runs, not accumulated by appending one run after another.
+
