@@ -1,5 +1,7 @@
 # hermes-weaknet-update
 
+**Language:** [English](README.md) | [简体中文](README.zh-CN.md)
+
 Windows wrapper that prepares a Hermes Agent git install before `hermes update`, for an unreliable network. It is not an official updater, not a zero-risk updater, and not a fully offline switch.
 
 The wrapper calls the Hermes install already on the machine. It does not vendor Hermes, Git, Python, Electron, or mirror binaries. Mirrors only move bytes. A matching hash is not proof of origin. For artifact and object transfers that use mirrors, the wrapper retrieves bytes through those mirrors rather than relying on a direct upstream connection for those transfers. If a mirror is compromised, an artifact and its expected hash may be replaced together when both are obtained through the same mirror path; a local hash check may still pass. This was a design-time choice. It does not, by itself, permanently accept any component's same-source verification, authorize copying an artifact into an official cache location merely because a hash matched, require an update to proceed when a mirror fails, or authorize fallback to upstream during `-Apply`.
@@ -37,9 +39,15 @@ The run log is `hermes-weaknet-update.log` in the install root, not beside this 
 
 ## Scope that has been run
 
-An earlier wrapper, on one Windows machine with a `blob:none` clone, completed `hermes update` twice. Those runs are not this tree.
+All three runs were performed on the same Windows machine and in the same runtime environment, using a `blob:none` clone. The first two used an earlier, unpublished version of the tool; the third used this repository's revision. A shared machine reduces environmental differences, but it does not establish that the earlier code and this revision behave identically. The first two runs document successful historical use of an earlier, unpublished version. They are not tests of the exact published revision.
 
-This tree's `-PrewarmOnly` path passed on one Windows machine. A later `-Apply` run on that machine also completed. During the completed run, prewarm found 3 missing commits in 1 segment, the tip recheck matched, and the target tree was verified with `missing_blobs=0`. `hermes update --yes --branch main --keep-stash` returned 0. The installed version changed from `v0.23.4+781.gf88d579` to `v0.23.5+420.gbc66a6e`; the resulting repository HEAD and both install stamps matched the target commit.
+| Date | Tool stage | Hermes update span | Result |
+| --- | --- | --- | --- |
+| 23 November 2026 | Earlier, unpublished version | `v0.23.1` → `v0.23.3+984.g0f602c5` | `hermes update` returned 0 |
+| 27 November 2026 | Earlier, unpublished version | `v0.23.3+984.g0f602c5` → `v0.23.4+781.gf88d579` | `hermes update` returned 0; fast-forward of 940 commits |
+| 29 November 2026 | This repository's revision | `v0.23.4+781.gf88d579` → `v0.23.5+420.gbc66a6e` | `hermes update` returned 0 |
+
+On 29 November 2026, this repository's `-PrewarmOnly` path passed on that same machine. A later `-Apply` run also completed. During the completed run, prewarm found 3 missing commits in 1 segment, the tip recheck matched, and the target tree was verified with `missing_blobs=0`. `hermes update --yes --branch main --keep-stash` returned 0. The installed version changed from `v0.23.4+781.gf88d579` to `v0.23.5+420.gbc66a6e`; the resulting repository HEAD and both install stamps matched the target commit.
 
 A read-only check of the replacement gateway process created by the completed run found none of the wrapper's temporary Git, Python-package, npm, Electron, or Electron Builder variables, including `electron_builder_binaries_mirror`. The environment of the transitional gateway was not captured before the restart, so this observation covers the replacement gateway only.
 
