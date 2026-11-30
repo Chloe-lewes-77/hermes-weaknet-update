@@ -1,5 +1,7 @@
 # hermes-weaknet-update
 
+**Language:** [English](README.md) | [简体中文](README.zh-CN.md)
+
 Windows wrapper that prepares a Hermes Agent git install before `hermes update`, for an unreliable network. It is not an official updater, not a zero-risk updater, and not a fully offline switch.
 
 The wrapper calls the Hermes install already on the machine. It does not vendor Hermes, Git, Python, Electron, or mirror binaries. Mirrors only move bytes. A matching hash is not proof of origin. For artifact and object transfers that use mirrors, the wrapper retrieves bytes through those mirrors rather than relying on a direct upstream connection for those transfers. If a mirror is compromised, an artifact and its expected hash may be replaced together when both are obtained through the same mirror path; a local hash check may still pass. This was a design-time choice. It does not, by itself, permanently accept any component's same-source verification, authorize copying an artifact into an official cache location merely because a hash matched, require an update to proceed when a mirror fails, or authorize fallback to upstream during `-Apply`.
