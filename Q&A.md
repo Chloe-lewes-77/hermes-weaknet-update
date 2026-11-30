@@ -54,7 +54,46 @@ The filename, age, and size of a `tmp_*` file do not establish which process cre
 
 This is a scope boundary, not a claim that temporary pack files are always harmless or that Git will always clean them up. The wrapper is a weak-network prewarm tool, not a Git object-database repair or garbage-collection manager.
 
-**Current implementation status:** the current `hermes_update.ps1` still contains an A1 loop that unconditionally deletes every `.git/objects/pack/tmp_*` entry before checking missing blobs. That code conflicts with the handling principle documented above. This Q&A entry records the confirmed decision; it does not claim that the script has already been changed. The implementation change is intentionally left for a separately reviewed step.
+### Startup acknowledgement for process PATH changes
+
+Before making the changes listed below, the script must obtain the user's active acknowledgement for the current run. The acknowledgement applies to double-click launch, direct PowerShell invocation, the default invocation, `-PrewarmOnly`, and `-Apply`.
+
+The script may first resolve the installation root, read `facts.json`, and determine which bundled Git and Python directories would be used. If the required bundled Python cannot be found, the script must exit before modifying PATH. The acknowledgement must then occur before the script modifies the current process PATH, acquires its execution lock, overwrites the log, or begins prewarm work.
+
+The acknowledgement text must describe the actual result of that run's Git and Python discovery:
+
+- If Hermes-bundled `git.exe` is found, the script prepends the `cmd` directory containing that executable to the current process's `PATH`. If it is not found, Git commands continue to resolve using the existing process `PATH`.
+- If Hermes-bundled Python is found, its directory is prepended to the current process's `PATH`. If it is not found, the script exits before modifying PATH.
+- Child processes launched from this process use the resulting process `PATH`.
+- This does not modify the user's or system's PATH, or global or repository `gitconfig`.
+- The acknowledgement must accurately state whether the script restores its process PATH before exit. Under the current implementation it does not. If `-Apply` launches the desktop application, that application may inherit the process environment; this has not been tested.
+
+The acknowledgement is an active confirmation, not a requirement for a particular UI control. It must not be pre-accepted, must be obtained again on every run, and must not be bypassable through any command-line parameter or environment variable. Declining it exits without proceeding and must not overwrite an existing log.
+
+The current BAT behavior of proceeding to `-PrewarmOnly` after any key is pressed is not this acknowledgement. This acknowledgement is also separate from any later YES confirmation associated with the Apply flow.
+
+### Recording and reporting `tmp_*` changes
+
+After the execution lock has been acquired and before prewarm begins, the script must record a baseline of files matching `tmp_*` under `hermes-agent\\.git\\objects\\pack\\`.
+
+This is a state snapshot only. It does not change the existing handling principle above and does not authorize the script to delete, move, back up, restore, modify, or otherwise take over any of these files.
+
+If a baseline was recorded, every exit path on which the script's own cleanup logic can run must take a final snapshot, compare it with the baseline, and report both categories:
+
+- **Newly observed:** files present in the final snapshot but absent from the baseline.
+- **No longer observed:** files present in the baseline but absent from the final snapshot.
+
+The report must include filenames sufficient for the user to identify the affected files. A local log may include their paths. Public Q&A examples must not expose personal machine paths.
+
+These are observations of the difference between two snapshots, not claims about who created or removed a file, or why it changed. The comparison cannot establish that no file was created and deleted between snapshots, or that all concurrent file activity was observed. If the process is forcibly terminated before its cleanup logic can run, the final comparison and report cannot be guaranteed.
+
+### Current implementation status
+
+The current `hermes_update.ps1` does not yet implement the startup acknowledgement, the prewarm baseline, or the final comparison and report. The BAT's any-key continuation is not an acknowledgement. The current script modifies process PATH around L98 before the lock and log operations around L110; the missing-Python check around L121–123 occurs after the log has been overwritten. The implementation must move the missing-Python exit before PATH modification and place the acknowledgement before PATH modification, lock acquisition, and log overwrite. Resolving the installation root and the candidate bundled tool directories may occur before acknowledgement.
+
+The current A1 loop around L347–354 still applies `chmod` and then attempts `unlink` for each `tmp_*` entry, silently skipping failures. Until that deletion behavior is removed, a baseline/final comparison cannot be used as evidence that the script left those files untouched; files deleted by the current A1 loop may appear as no longer observed. A0/A1/A4 Python `sys.exit` failures return to PowerShell and reach `Exit-Script` around L545–546, so they are cleanup-capable exit paths and must be included in the final comparison/report behavior. Forced process termination is different.
+
+This Q&A records the confirmed policy and the current implementation gap. It does not claim that the script has already been changed. Implementation remains a separately reviewed step.
 
 ## Existing integrity checks: scope, ownership, and evolution
 
