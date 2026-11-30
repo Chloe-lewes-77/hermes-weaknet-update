@@ -208,11 +208,13 @@ It also does not require an update to proceed when a mirror fails, or authorize 
 
 The component-specific mirror paths and verification mechanisms are documented separately. This principle explains the design trade-off; it does not replace or redefine those mechanisms.
 
-## Update ownership, failure boundary, and user preparation
+## Update ownership and failure boundary
 
 **Responsibility principle:** The wrapper is responsible for weak-network content retrieval and prewarming. It does not provide installation backup or recovery, and it does not take responsibility for repairing failures in Hermes' own update process.
 
-This boundary does not mean that the wrapper is read-only or that it never writes to installation-related storage. Prewarm may write Git objects to the shared object database, update the local `origin/<branch>` ref to the pinned tip before all blob batches have completed, write to the Hermes PM store, and copy an Electron artifact into the official-URL-derived cache location. These operations are distinct from checking out or replacing the Hermes working-tree code, or installing and synchronizing dependencies in the installation's virtual environment; those remain part of the native `hermes update` process.
+This boundary does not mean that the wrapper is read-only or that it never writes to installation-related storage. Prewarm may write Git objects to the shared object database, update the local `origin/<branch>` ref to the pinned tip after the A0 tip recheck succeeds and before A1 begins, write to the Hermes PM store, and copy an Electron artifact into the official-URL-derived cache location. If A0 exits with code 2, the ref update is not reached. These operations are distinct from checking out or replacing the Hermes working-tree code, or installing and synchronizing dependencies in the installation's virtual environment; those remain part of the native `hermes update` process.
+
+The fact that prewarm may copy an Electron artifact into the official-URL-derived cache location does not resolve the open decision recorded in PR #5 about whether that copying behavior should be retained or changed.
 
 This clarification does not change the separately documented `tmp_*` handling policy.
 
@@ -222,10 +224,6 @@ This clarification does not change the separately documented `tmp_*` handling po
 
 The boundary above does not remove the wrapper's responsibility for handling its own failed Apply flow accurately. When the Apply operation fails, the wrapper must not emit `=== apply finished ===` as though the update completed successfully, and must not relaunch the desktop application.
 
-This is a wrapper-owned failure-handling rule. It does not require the wrapper to repair or restore the Hermes installation. The handling of other cleanup actions is not redefined by this rule.
+This is a wrapper-owned failure-handling rule. It does not require the wrapper to repair or restore the Hermes installation. This rule does not define whether the wrapper restarts the Gateway or runs `--version` after an Apply failure; it neither requires nor prohibits those actions.
 
-### User backup and recovery preparation
-
-Before using this tool, users are encouraged to consider asking their local Hermes agent or another trusted agent to review their own backup and recovery needs. They may choose to back up important configuration files or other user data according to their individual requirements.
-
-Backup and recovery procedures are outside the scope of this tool.
+**Current implementation status:** At script revision `ba37bbf5e968`, after the mirror attempts fail, the Apply path still continues through its existing tail: it clears temporary environment variables, restarts the Gateway, runs version verification, launches the desktop application if the executable exists, emits `=== apply finished ===`, and exits with the update exit code. The required failure-path behavior above has not yet been implemented.
