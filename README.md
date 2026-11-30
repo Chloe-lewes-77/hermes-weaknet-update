@@ -2,26 +2,36 @@
 
 Windows wrapper that prepares a Hermes Agent git install before `hermes update`, for an unreliable network. It is not an official updater, not a zero-risk updater, and not a fully offline switch.
 
-The wrapper calls the Hermes install already on the machine. It does not vendor Hermes, Git, Python, Electron, or mirror binaries. Mirrors only move bytes. A matching hash is not proof of origin.
+The wrapper calls the Hermes install already on the machine. It does not vendor Hermes, Git, Python, Electron, or mirror binaries. Mirrors only move bytes. A matching hash is not proof of origin. For artifact and object transfers that use mirrors, the wrapper retrieves bytes through those mirrors rather than relying on a direct upstream connection for those transfers. If a mirror is compromised, an artifact and its expected hash may be replaced together when both are obtained through the same mirror path; a local hash check may still pass. This was a design-time choice. It does not, by itself, permanently accept any component's same-source verification, authorize copying an artifact into an official cache location merely because a hash matched, require an update to proceed when a mirror fails, or authorize fallback to upstream during `-Apply`.
 
 ## What it does
 
 Before any service is stopped it always, regardless of how many commits behind:
 
-1. Pins a target SHA. If the live tip moves before the pin is finished, it stops. It does not chase `main`.
+1. Pins a target SHA. If the live tip moves before the pin is finished, it stops.
 2. Fetches missing commits in small retryable segments. A short gap uses the same path as a long one.
 3. Inventories the target tree with `git --no-lazy-fetch` and fetches missing blobs until `missing_blobs=0`.
 4. Checks the target lockfiles against the local uv / Electron caches, and fills only what is missing.
 
-Prewarm writes remote-tracking refs, the object store, and caches. It does not check out the worktree and it does not stop Hermes. A failed prewarm leaves the desktop running.
+Prewarm writes to the object store and caches. After a successful A0 tip recheck, it updates the local `origin/<branch>` ref to the pinned SHA before A1 begins; an A0 exit 2 does not reach that update. Prewarm does not check out the worktree and it does not stop Hermes. A failed prewarm leaves the desktop running.
 
 `hermes update` itself is opt-in (`-Apply`). That path can still use the network. Do not treat a successful prewarm as a finished update. This tree's `-Apply` path has completed once on one Windows machine; see the observed scope below.
 
-After `hermes update` returns, the wrapper removes the temporary mirror variables from its own process and restarts the default gateway. A read-only check of the replacement gateway process created by the completed run found none of the wrapper's temporary Git, Python-package, npm, Electron, or Electron Builder variables, including `electron_builder_binaries_mirror`. The environment of the transitional gateway was not captured before the restart, so this observation covers the replacement gateway only.
+`$Branch` defaults to `main`. When the parameter is omitted, prewarm and `-Apply` use that same default. The wrapper chooses this default itself; it does not inspect, infer, or preserve the update channel configured by the local installation. To target `stable` or another branch, pass `-Branch` explicitly. During prewarm, that name is looked up as a branch in the official `NousResearch/hermes-agent` repository. For `-Apply`, the wrapper passes the same name to `hermes update --branch` and does not rewrite the installed repository's remote configuration. Explicitly supplying another branch is not a compatibility guarantee for every branch.
 
-`-Apply` calls `hermes update --yes --branch main --keep-stash`. That follows the branch tip. The SHA pinned during prewarm does not constrain it. If the tip moves between prewarm and `-Apply`, the update can land on a different commit.
+`-Apply` invokes `hermes update --yes --branch $Branch --keep-stash`. That follows the branch tip. The SHA pinned during prewarm identifies the object-preparation target; it does not constrain the commit selected by `-Apply`. The wrapper does not provide a `-PinnedSHA` option, and it does not otherwise pin `-Apply` to the prewarm SHA. If the tip moves between prewarm and `-Apply`, the update can land on a different commit and may need objects that were not prewarmed. Using the same branch name for both steps ensures consistency of the branch selector, not identity of the selected commit. This parameter flow does not establish that every Hermes update channel is a Git branch of the same name.
 
-While `-Apply` runs, this process rewrites only URLs that start with `https://github.com/NousResearch/hermes-agent`. Other repository URLs are not rewritten. The rewrite is not written to git config. The wrapper removes those variables from its own process after `hermes update` returns; a transitional gateway may still hold them until the wrapper's own restart. If every configured mirror fails, `-Apply` stops. It does not fall through to the upstream host.
+While `-Apply` runs, this process rewrites only URLs that start with `https://github.com/NousResearch/hermes-agent`. Other repository URLs are not rewritten. The rewrite is not written to git config. If the installed remote is not that official URL, the rewrite does not apply to it. `-Apply` is therefore not guaranteed to fetch from the official repository; the effective remote depends on the installed Hermes configuration. If every configured mirror fails, `-Apply` stops. It does not fall through to the upstream host.
+
+After `hermes update` returns, the wrapper removes the temporary mirror variables from its own process and restarts the default gateway. That restart is environment cleanup, so a transitional gateway that may have inherited the rewrite is replaced with one started from the cleaned environment. It is not installation recovery, repair, or a health check.
+
+When `hermes update` returns a non-zero exit code, the wrapper must still clear those injected variables, restart the gateway after that cleanup, and return the original `hermes update` exit code, regardless of the gateway restart result. If the install is left partially updated — for example, with code changed but dependency installation incomplete — the gateway may fail to start or may start with incomplete functionality. That does not change the Apply failure result. The wrapper does not roll back or restore the installation, and it does not provide installation backup or recovery. If you want a backup of your Hermes installation, arrange it yourself outside this wrapper, according to your own situation.
+
+The failure path must not run `hermes --version`, relaunch the desktop, or emit `=== apply finished ===`. A version string or command output is not evidence that code and dependencies are consistent. `hermes update` returning 0 means only that the native update command reported success; it is not an independent verification by the wrapper that the installation is healthy or internally consistent. The wrapper may log version output on the success path, but must not describe that output as verification or use it as a verification gate. The marker `=== apply finished ===` is reserved for an Apply flow that reaches success-path completion after the native command reports success.
+
+At script revision `ba37bbf5e968`, after both mirror attempts fail, the current failure path still runs `hermes --version`, launches the desktop if the executable exists, and emits `=== apply finished ===`. That violates the rules above.
+
+During A4 prewarm, if either the mirror-derived cache location or the official-URL-derived cache location is missing the Electron ZIP, the wrapper downloads the ZIP and checksum list from the same npmmirror directory. After the hash matches, it copies the file into the official-URL-derived cache location. Whether this copy should be kept or changed is undecided; this is about an existing behavior, not a future feature to add. The copied file has only been checked against a hash obtained through the same mirror path. A later update that uses the official URL without the mirror configuration may reuse this cached file without independently establishing its official origin.
 
 The run log is `hermes-weaknet-update.log` in the install root, not beside this script.
 
@@ -31,7 +41,9 @@ An earlier wrapper, on one Windows machine with a `blob:none` clone, completed `
 
 This tree's `-PrewarmOnly` path passed on one Windows machine. A later `-Apply` run on that machine also completed. During the completed run, prewarm found 3 missing commits in 1 segment, the tip recheck matched, and the target tree was verified with `missing_blobs=0`. `hermes update --yes --branch main --keep-stash` returned 0. The installed version changed from `v0.23.4+781.gf88d579` to `v0.23.5+420.gbc66a6e`; the resulting repository HEAD and both install stamps matched the target commit.
 
-This is one successful machine-specific run, not a broad reliability claim. The short-gap path has been exercised on this machine. The Electron v44.10.2 zip was already cached; the run and post-update environment check do not establish whether `electron_mirror` or `electron_builder_binaries_mirror` was used during `-Apply`. It does not verify `-InstallRoot`, a cold Electron cache or missing-checksum failure, a branch-tip change between prewarm and `-Apply`, URL rewriting for unrelated repositories, or the all-mirrors-fail/no-fallback path. Those cases are not claimed as tested.
+A read-only check of the replacement gateway process created by the completed run found none of the wrapper's temporary Git, Python-package, npm, Electron, or Electron Builder variables, including `electron_builder_binaries_mirror`. The environment of the transitional gateway was not captured before the restart, so this observation covers the replacement gateway only.
+
+This is one successful machine-specific run, not a broad reliability claim. The short-gap path has been exercised on this machine. The Electron v44.10.2 zip was already cached, so that run did not exercise the Electron download or the copy into the official-URL-derived cache. The run and post-update environment check do not establish whether `electron_mirror` or `electron_builder_binaries_mirror` was used during `-Apply`. It does not verify `-InstallRoot`, a cold Electron cache or missing-checksum failure, a branch-tip change between prewarm and `-Apply`, URL rewriting for unrelated repositories, the all-mirrors-fail/no-fallback path, or a non-zero `hermes update` failure path. Those cases are not claimed as tested.
 
 ## Use
 
@@ -45,6 +57,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./hermes_update.ps1 -Prewarm
 
 By default the script looks for `%LOCALAPPDATA%\hermes`. If the install is somewhere else, pass `-InstallRoot` as the directory that contains `bin\hermes.exe`. Setting `HERMES_HOME` to that same directory also works. Do not set `HERMES_HOME` to the profile directory. A Hermes session often does that; the script ignores a profile directory and still looks for the install root. If the log's install root is still the profile directory, stop.
 
-Failures seen before a green prewarm, and what to do with them, are in [Q&A.md](Q&A.md).
+Failures seen before a green prewarm, confirmed handling rules, and current implementation gaps are in [Q&A.md](Q&A.md) ([简体中文](Q&A.zh-CN.md)).
 
 License: MIT. Copyright (c) 2026 Chloe-lewes-77.
