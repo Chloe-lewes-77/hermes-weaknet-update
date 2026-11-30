@@ -215,7 +215,7 @@ The component-specific mirror paths and verification mechanisms are documented s
 
 This boundary does not mean that the wrapper is read-only or that it never writes to installation-related storage. Prewarm may write Git objects to the shared object database, update the local `origin/<branch>` ref to the pinned tip before all blob batches have completed, write to the Hermes PM store, and copy an Electron artifact into the official-URL-derived cache location. These operations are distinct from checking out or replacing the Hermes working-tree code, or installing and synchronizing dependencies in the installation's virtual environment; those remain part of the native `hermes update` process.
 
-This clarification does not change the separately documented `tmp_*` handling policy. The current A1 deletion behavior remains an implementation gap against that policy; it is not authorized by this responsibility boundary.
+This clarification does not change the separately documented `tmp_*` handling policy.
 
 **Upstream update failure boundary:** Once Apply has started `hermes update`, a failure may leave the code updated while dependency installation remains incomplete. The wrapper does not roll back or restore the installation in this situation. Recovery from failures in Hermes' own update process remains outside the wrapper's scope.
 
@@ -225,7 +225,7 @@ The boundary above does not remove the wrapper's responsibility for handling its
 
 This is a wrapper-owned failure-handling rule. It does not require the wrapper to repair or restore the Hermes installation. The handling of other cleanup actions is not redefined by this rule.
 
-**Current implementation status:** At script revision `ba37bbf5e968`, after the mirror attempts fail, the Apply path still continues through its existing tail: it clears temporary environment variables, restarts the Gateway, runs version verification, launches the desktop application if the executable exists, emits `=== apply finished ===`, and exits with the update exit code. The required failure-path behavior above has not yet been implemented.
+
 
 ### User backup and recovery preparation
 
