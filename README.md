@@ -8,7 +8,7 @@ The wrapper calls the Hermes install already on the machine. It does not vendor 
 
 Before any service is stopped it always, regardless of how many commits behind:
 
-1. Pins a target SHA. If the live tip moves before the pin is finished, it stops. It does not chase `main`.
+1. Pins a target SHA. If the live tip moves before the pin is finished, it stops.
 2. Fetches missing commits in small retryable segments. A short gap uses the same path as a long one.
 3. Inventories the target tree with `git --no-lazy-fetch` and fetches missing blobs until `missing_blobs=0`.
 4. Checks the target lockfiles against the local uv / Electron caches, and fills only what is missing.
@@ -31,7 +31,7 @@ The failure path must not run `hermes --version`, relaunch the desktop, or emit 
 
 At script revision `ba37bbf5e968`, after both mirror attempts fail, the current failure path still runs `hermes --version`, launches the desktop if the executable exists, and emits `=== apply finished ===`. That violates the rules above.
 
-During A4 prewarm, if either the mirror-derived cache location or the official-URL-derived cache location is missing the Electron ZIP, the wrapper downloads the ZIP and checksum list from the same npmmirror directory. After the hash matches, it may copy the file into the official-URL-derived cache location. Whether this copy should be kept or changed is undecided; this is about an existing behavior, not a future feature to add. The copied file has only been checked against a hash obtained through the same mirror path. A later update that uses the official URL without the mirror configuration may reuse this cached file without independently establishing its official origin.
+During A4 prewarm, if either the mirror-derived cache location or the official-URL-derived cache location is missing the Electron ZIP, the wrapper downloads the ZIP and checksum list from the same npmmirror directory. After the hash matches, it copies the file into the official-URL-derived cache location. Whether this copy should be kept or changed is undecided; this is about an existing behavior, not a future feature to add. The copied file has only been checked against a hash obtained through the same mirror path. A later update that uses the official URL without the mirror configuration may reuse this cached file without independently establishing its official origin.
 
 The run log is `hermes-weaknet-update.log` in the install root, not beside this script.
 
