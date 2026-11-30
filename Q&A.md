@@ -314,17 +314,27 @@ The example `00:02:35` is a format illustration only. The value is hours, minute
 
 If the wrapper normally completes the planned flow for this run, it prints:
 
-`Completed. Press any key to exit...`
+`Completed.`
 
-If the flow fails, is aborted, or does not complete, it prints:
+If the flow fails, is aborted, or does not complete, and the wrapper reaches its stop-and-exit path, it prints:
 
-`Stopped. Press any key to exit...`
+`Stopped.`
 
 `Completed` must use the same success-path determination already documented for this wrapper. It must not be printed merely because cleanup or other trailing code has finished running. It must not be interpreted as an independent verification that the installation is healthy or internally consistent. This is the same boundary already recorded under completion wording for `=== apply finished ===` and for `hermes update` exit code 0.
 
-`Stopped` covers a failed, aborted, or incomplete flow, including the Apply failure path. The failure path must not print `Completed`, and must not print `=== apply finished ===`.
+`Stopped` covers a failed, aborted, or incomplete flow, including the Apply failure path, but only when the wrapper reaches its stop-and-exit path. If the process is forcibly terminated before that path can run, for example by Ctrl+C or by killing the process, this line cannot be guaranteed. The failure path must not print `Completed`, and must not print `=== apply finished ===`.
 
-These `Completed` / `Stopped` lines, including `Press any key to exit...`, are added at existing pause-and-exit prompts. The wrapper must not introduce a new key-press wait on invocation paths that currently exit immediately.
+The `Completed` / `Stopped` status lines are printed on every invocation path that reaches the corresponding completion or stop-and-exit path, including a direct `-Apply` call. They are not limited to the batch launcher.
+
+If that path already has a pause-and-exit prompt, the wrapper adds `Press any key to exit...` to the same status line, so the prompt reads:
+
+`Completed. Press any key to exit...`
+
+or
+
+`Stopped. Press any key to exit...`
+
+The wrapper must not add a key-press wait solely because it now prints a status line. A key wait is used only where the invocation path already has a pause-and-exit prompt. On paths that exit immediately, including a direct `-Apply` call, only the status line is printed, and the process then exits.
 
 ### Timer
 
@@ -343,9 +353,3 @@ Before an encoding problem is treated as resolved, the script file encoding, the
 The inspection must also include prompts that follow the system language, especially `pause` in the batch launcher. If garbled text comes from a localized system prompt, the wrapper should use an English prompt and a key wait that does not print the system-localized message. That change is not an encoding-compatibility layer.
 
 Native output from Git, Hermes, and Python continues to be passed through unchanged. The wrapper does not re-encode or translate that output.
-
-### Current implementation status
-
-At script revision `ba37bbf5e968`, the public `hermes_update.ps1` and `hermes_update.bat` files are UTF-8 without a BOM and contain only ASCII text. Wrapper-authored console and log messages in those files are already English. The scripts do not implement `In progress...`, periodic `Elapsed` lines, or `Completed` / `Stopped` wording. The batch launcher uses `pause`, which may print a system-localized prompt. The PowerShell script exits without its own key-press wait; the two `pause` prompts are in the `.bat` launcher, which runs `-PrewarmOnly` only. Direct `-Apply` invocations are not covered by those pauses.
-
-The Apply failure path at this revision still emits `=== apply finished ===`, which already violates the confirmed failure-path rules and must not be used as the criterion for `Completed`.

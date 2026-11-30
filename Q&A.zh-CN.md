@@ -312,17 +312,27 @@ PID 检查只能确认当前是否存在具有该 PID 的进程；它不会验�
 
 如果包装器正常完成了本次预定流程，则打印：
 
-`Completed. Press any key to exit...`
+`Completed.`
 
-如果流程失败、被中止，或未能完成，则打印：
+如果流程失败、被中止，或未能完成，且包装器到达了停止收尾路径，则打印：
 
-`Stopped. Press any key to exit...`
+`Stopped.`
 
 `Completed` 必须与本文档已记录的成功路径判定保持一致。不能只因为收尾或其他后续代码已经执行到最后就打印该行。也不能把它解释为包装器独立验证了安装是否健康或内部是否一致。这与上文关于 `=== apply finished ===` 以及 `hermes update` 退出码 0 的完成标记含义是同一条边界。
 
-`Stopped` 涵盖失败、被中止或未能完成的流程，包括 Apply 失败路径。失败路径不得打印 `Completed`，也不得打印 `=== apply finished ===`。
+`Stopped` 涵盖失败、被中止或未能完成的流程，包括 Apply 失败路径，但仅在包装器到达停止收尾路径时才打印。如果进程在该路径能够执行之前被强制终止，例如使用 Ctrl+C 或强杀进程，则无法保证输出这一行。失败路径不得打印 `Completed`，也不得打印 `=== apply finished ===`。
 
-这些 `Completed` / `Stopped` 行，包括 `Press any key to exit...`，加在现有暂停退出提示的位置。不得在目前会直接退出的调用路径上新加一次按键等待。
+无论以哪种方式调用，包括直接调用 `-Apply`，只要到达对应的完成或停止收尾路径，都要打印 `Completed` / `Stopped` 状态行。这条状态输出不限于批处理启动器。
+
+如果该路径上已有暂停退出提示，包装器在同一行状态后加上 `Press any key to exit...`，因此提示为：
+
+`Completed. Press any key to exit...`
+
+或
+
+`Stopped. Press any key to exit...`
+
+不得只因为新增了状态行，就额外增加一次按键等待。按键等待只用于调用路径上本来就有暂停退出提示的情况。在会直接退出的路径上，包括直接调用 `-Apply`，只打印状态行，然后退出。
 
 ### 计时
 
@@ -341,9 +351,3 @@ PID 检查只能确认当前是否存在具有该 PID 的进程；它不会验�
 检查范围还包括会跟系统语言走的提示，尤其是批处理启动器中的 `pause`。如果乱码来自系统本地化提示，应改用英文提示，以及不会打印系统本地化文案的按键等待。这种改动不是编码兼容层。
 
 Git、Hermes 和 Python 的原生输出仍按原样传递。包装器不对这些输出做重编码或翻译。
-
-### 当前实现状态
-
-在脚本修订版本 `ba37bbf5e968` 中，公开的 `hermes_update.ps1` 和 `hermes_update.bat` 是无 BOM 的 UTF-8，且只包含 ASCII 文本。这些文件中由包装器写到控制台和日志的文案已经是英文。脚本尚未实现 `In progress...`、定期 `Elapsed` 行，或 `Completed` / `Stopped` 用语。批处理启动器使用 `pause`，可能会打印系统本地化提示。PowerShell 脚本退出时自身没有按键等待；两处 `pause` 在 `.bat` 启动器中，且该启动器只运行 `-PrewarmOnly`。直接调用 `-Apply` 不受这些暂停覆盖。
-
-该修订版本的 Apply 失败路径仍会输出 `=== apply finished ===`，这已经违反已确认的失败路径规则，不得作为打印 `Completed` 的判定依据。
