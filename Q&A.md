@@ -1,5 +1,7 @@
 # Questions from failed prewarms
 
+**Language:** [English](Q&A.md) | [简体中文](Q&A.zh-CN.md)
+
 These are failures seen before a prewarm went green. None of them checked out the worktree or stopped Hermes. A failed prewarm leaves the desktop running.
 
 The script's exit code is the log line `STOP: prewarm not green (exit N)`. A shell wrapper can report 0 even when that line says otherwise. Trust the log.
