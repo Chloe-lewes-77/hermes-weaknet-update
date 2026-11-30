@@ -208,7 +208,6 @@ It also does not require an update to proceed when a mirror fails, or authorize 
 
 The component-specific mirror paths and verification mechanisms are documented separately. This principle explains the design trade-off; it does not replace or redefine those mechanisms.
 
-
 ## Update ownership, failure boundary, and user preparation
 
 **Responsibility principle:** The wrapper is responsible for weak-network content retrieval and prewarming. It does not provide installation backup or recovery, and it does not take responsibility for repairing failures in Hermes' own update process.
@@ -224,8 +223,6 @@ This clarification does not change the separately documented `tmp_*` handling po
 The boundary above does not remove the wrapper's responsibility for handling its own failed Apply flow accurately. When the Apply operation fails, the wrapper must not emit `=== apply finished ===` as though the update completed successfully, and must not relaunch the desktop application.
 
 This is a wrapper-owned failure-handling rule. It does not require the wrapper to repair or restore the Hermes installation. The handling of other cleanup actions is not redefined by this rule.
-
-
 
 ### User backup and recovery preparation
 
