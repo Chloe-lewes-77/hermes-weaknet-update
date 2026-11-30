@@ -249,16 +249,17 @@ Consequently, the check does not establish that a matching process belongs to th
 
 The wrapper's lock file is a best-effort coordination mechanism for ordinary sequential invocations, not a guaranteed race-free mutual-exclusion primitive. The current implementation checks for an existing lock and its recorded PID, then writes the current PID to the lock file in separate operations. The check and creation are not atomic, so two nearly simultaneous invocations may both pass the check before either writes its lock.
 
+The script expects the first line of the lock file to contain a PID consisting only of digits. If the first line is not purely numeric, the current implementation treats the lock as stale and deletes it. This is distinct from PID reuse: a reused PID can make a stale lock appear active, whereas a non-numeric first line is treated as expired without checking whether a process is associated with it.
+
 The PID check establishes only whether a process with that PID currently exists; it does not verify that the process is the wrapper instance that created the lock. A stale lock may remain after abnormal termination, and PID reuse can make a stale lock appear active.
 
 The lock coordinates wrapper instances only. It does not lock out Hermes, the Gateway, unrelated Git processes, or manual operations against the shared repository and object database. Do not describe it as providing general concurrent-access safety.
 
 ### Log and diagnostic output handling
 
-The wrapper does not redact output before writing it to its local log. Doctor output handled by the wrapper is likewise not redacted. This describes output handling only; it is not a guarantee that log or diagnostic content remains private, is inaccessible to other local processes, or is never transmitted by another component.
+The wrapper does not redact output before writing it to its local log. The public script currently has no `-Doctor` option and does not invoke Doctor. If Doctor output is ever written through the wrapper, it is likewise not redacted. This describes output handling only and is not a privacy guarantee.
 
 ### Log lifecycle
 
 When a run reaches log initialization, the wrapper replaces the previous log with a new run header. Messages written afterward are appended to that run's log. Logs are therefore whole-file overwritten between initialized runs, not accumulated by appending one run after another.
 
-This does not authorize overwriting an existing log before the required startup acknowledgement. If the user declines that acknowledgement, the run must exit without replacing the existing log.
