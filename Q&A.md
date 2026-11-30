@@ -194,6 +194,23 @@ Anything else non-zero, including a Python traceback reported as exit 1, is a st
 
 5. **Public information boundary:** public README, Q&A, and Issue examples may describe the wrapper's default `main` target and the explicit `-Branch` option. They should not disclose which update channel a particular test machine or personal installation actually uses.
 
+
+### Relationship between the prewarm pin and the Apply target
+
+The prewarm pin and the final Apply target serve different purposes.
+
+During A0, the wrapper pins the target branch tip to a specific commit SHA. After the tip recheck succeeds, it updates the local `origin/<branch>` ref to that SHA and prewarms the objects required for that pinned tip.
+
+Apply does not receive or use that pinned SHA as its update target. The wrapper invokes the native updater with the same branch name:
+
+`hermes update --yes --branch $Branch --keep-stash`
+
+The final commit selected for Apply is determined by the native Hermes updater when it resolves that branch during Apply. The branch tip may have advanced since prewarm completed, so the selected Apply commit may differ from the prewarm pin and may require objects that were not prewarmed.
+
+The prewarm SHA therefore identifies the target for object preparation; it does not constrain the final commit selected by Apply. The wrapper does not provide a `-PinnedSHA` option or otherwise pin Apply to the prewarm SHA.
+
+Using the same branch name for prewarm and Apply ensures consistency of the branch selector, not identity of the selected commit.
+
 ## Weak-network availability and source-authenticity trade-off
 
 **Confirmed design choice:** “We trade integrity for availability in weak-network conditions.” Here, **integrity** means confidence that retrieved content comes from its claimed source and has not been substituted; it does not mean whether a download completed or whether required Git objects are present locally. This was a deliberate design choice made when the wrapper was designed, not a concession introduced in response to external review.
