@@ -15,7 +15,7 @@ if "%RC%"=="0" (
     echo Stopped. Press any key to exit...
 )
 call :WaitForKey
-exit /b 0
+exit /b %RC%
 
 :WaitForKey
 rem Wait for a key without printing the localized pause message.
