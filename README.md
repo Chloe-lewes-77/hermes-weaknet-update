@@ -4,7 +4,7 @@
 
 Windows wrapper that prepares a Hermes Agent git install before `hermes update`, for an unreliable network. It is not an official updater, not a zero-risk updater, and not a fully offline switch.
 
-It is a mirror path around Hermes's own update, not a replacement updater. It does not add transactional rollback or interrupt-safety that official `hermes update` itself lacks.
+It is a mirror path around Hermes's own update, not a replacement updater. It does not provide its own transactional rollback or recovery guarantees for an interrupted native update.
 
 The wrapper calls the Hermes install already on the machine. It does not vendor Hermes, Git, Python, Electron, or mirror binaries. Mirrors only move bytes. A matching hash is not proof of origin. For artifact and object transfers that use mirrors, the wrapper retrieves bytes through those mirrors rather than relying on a direct upstream connection for those transfers. If a mirror is compromised, an artifact and its expected hash may be replaced together when both are obtained through the same mirror path; a local hash check may still pass. This was a design-time choice. It does not, by itself, permanently accept any component's same-source verification, authorize copying an artifact into an official cache location merely because a hash matched, require an update to proceed when a mirror fails, or authorize fallback to upstream during `-Apply`.
 
@@ -19,7 +19,7 @@ Before any service is stopped it always, regardless of how many commits behind:
 
 Prewarm writes to the object store and caches. After a successful A0 tip recheck, it updates the local `origin/<branch>` ref to the pinned SHA before A1 begins; an A0 exit 2 does not reach that update. Prewarm does not check out the worktree and it does not stop Hermes. A failed prewarm leaves the desktop running.
 
-`hermes update` itself is opt-in (`-Apply`). That path can still use the network. Do not treat a successful prewarm as a finished update. This tree's `-Apply` path has completed once on one Windows machine; see the observed scope below.
+`hermes update` itself is opt-in (`-Apply`). That path can still use the network. Do not treat a successful prewarm as a finished update. An earlier script revision published in this repository completed an -Apply run once on one Windows machine. That run used blob ba37bbf5e968, not the current blob a6a79ec1c363; see the observed scope below.
 
 `$Branch` defaults to `main`. When the parameter is omitted, prewarm and `-Apply` use that same default. The wrapper chooses this default itself; it does not inspect, infer, or preserve the update channel configured by the local installation. To target `stable` or another branch, pass `-Branch` explicitly. During prewarm, that name is looked up as a branch in the official `NousResearch/hermes-agent` repository. For `-Apply`, the wrapper passes the same name to `hermes update --branch` and does not rewrite the installed repository's remote configuration. Explicitly supplying another branch is not a compatibility guarantee for every branch.
 

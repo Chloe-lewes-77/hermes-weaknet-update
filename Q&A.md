@@ -249,7 +249,7 @@ The component-specific mirror paths and verification mechanisms are documented s
 
 **Responsibility principle:** The wrapper is responsible for weak-network content retrieval and prewarming. It does not provide installation backup or recovery, and it does not take responsibility for repairing failures in Hermes' own update process.
 
-The wrapper is a mirror path around Hermes's own `hermes update`, not a replacement updater. It does not add transactional rollback or interrupt-safety that official `hermes update` itself lacks.
+The wrapper is a mirror path around Hermes's own `hermes update`, not a replacement updater. It does not provide its own transactional rollback or recovery guarantees for an interrupted native update.
 
 This boundary does not mean that the wrapper is read-only or that it never writes to installation-related storage. Prewarm may write Git objects to the shared object database, update the local `origin/<branch>` ref to the pinned tip after the A0 tip recheck succeeds and before A1 begins, write to the Hermes PM store, and copy an Electron artifact into the official-URL-derived cache location. If A0 exits with code 2, the ref update is not reached. These operations are distinct from checking out or replacing the Hermes working-tree code, or installing and synchronizing dependencies in the installation's virtual environment; those remain part of the native `hermes update` process.
 

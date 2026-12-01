@@ -248,7 +248,7 @@ Apply 最终选择的 commit，由 native Hermes updater 在 Apply 期间解析�
 
 **职责原则：** 包装器负责弱网内容获取和预热。它不提供安装备份或恢复，也不负责修复 Hermes 自身更新过程中的失败。
 
-包装器是套在 Hermes 自身 `hermes update` 外面的一条镜像路径，不是替代更新器。它不会补充官方 `hermes update` 本身所没有的事务性回滚或中断安全性。
+包装器是套在 Hermes 自身 `hermes update` 外面的一条镜像路径，不是替代更新器。它不会自行提供事务性回滚，也不保证 native 更新过程被中断后的恢复。
 
 这条边界并不意味着包装器是只读的，也不意味着它从不写入与安装有关的存储。预热可能向共享对象数据库写入 Git 对象；在 A0 tip 复核成功后、A1 开始之前，将本地 `origin/<branch>` ref 更新到固定 tip；向 Hermes PM store 写入；以及将 Electron 产物复制到官方 URL 派生缓存位置。如果 A0 以退出码 2 退出，则不会执行 ref 更新。这些操作不同于检出或替换 Hermes 工作树代码，也不同于在安装的虚拟环境中安装和同步依赖；后两者仍属于 native `hermes update` 流程。
 
