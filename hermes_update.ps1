@@ -1,6 +1,8 @@
 # Hermes weak-net prewarm / optional update wrapper.
 # Default and -PrewarmOnly only prepare objects and caches. They do not stop Hermes.
 # -Apply is the opt-in update. Do not pass it unless that step has been authorized.
+# -PauseOnExit is only for hermes_update.bat. That launcher already waits for a key
+# before the window closes, and it prints the Completed/Stopped line itself.
 # Log: <install>\hermes-weaknet-update.log
 # Install root is the directory that contains bin\hermes.exe.
 # A Hermes session sets HERMES_HOME to the profile directory; that is not the install root.
@@ -11,14 +13,191 @@ param(
     [string]$InstallRoot = '',
     [string]$Branch = 'main',
     [int]$BatchSize = 800,
-    [int]$Segment = 20
+    [int]$Segment = 20,
+    [switch]$PauseOnExit
 )
 
 $ErrorActionPreference = 'Continue'
 
+# Direct runs print Completed or Stopped and exit. The batch launcher passes
+# -PauseOnExit and prints that word on the same line as its existing exit prompt.
+$script:CallerExitPrompt = [bool]$PauseOnExit
+$script:LockHeld = $false
+$script:LogReady = $false
+$script:TimerCancel = $null
+$script:TimerPs = $null
+$script:TimerRunspace = $null
+$script:TimerHandle = $null
+$script:TimerClosed = $false
+$script:LogMutex = New-Object System.Threading.Mutex -ArgumentList @($false)
+$global:HermesWeaknetTimerCancel = $null
+# Wake the timer if the process is leaving without Exit-Script, including Ctrl+C.
+# Signaling only. This does not print Completed or Stopped.
+try {
+    Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action {
+        try {
+            $c = $global:HermesWeaknetTimerCancel
+            if ($null -ne $c) { [void]$c.Set() }
+        } catch {}
+    } | Out-Null
+} catch {}
+
+function Add-LogRaw([string]$Text) {
+    if (-not $script:LogReady) { return }
+    $acquired = $false
+    try {
+        if ($script:LogMutex) {
+            try {
+                $acquired = $script:LogMutex.WaitOne(2000)
+            } catch [System.Threading.AbandonedMutexException] {
+                $acquired = $true
+            }
+        }
+        Add-Content -LiteralPath $Log -Value $Text -Encoding UTF8
+    } catch {
+    } finally {
+        if ($acquired) {
+            try { [void]$script:LogMutex.ReleaseMutex() } catch {}
+        }
+    }
+}
+
+function Write-RunStatus([string]$Text, [switch]$AlwaysShow) {
+    if ($AlwaysShow -or -not $script:CallerExitPrompt) {
+        Write-Host $Text
+    }
+    Add-LogRaw $Text
+}
+
+function Log([string]$m) {
+    $line = "{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m
+    Write-Host $line
+    Add-LogRaw $line
+}
+
+function Stop-RunTimer {
+    if ($script:TimerCancel) {
+        try { [void]$script:TimerCancel.Set() } catch {}
+    }
+}
+
+function Close-RunTimer {
+    Stop-RunTimer
+    if ($script:TimerClosed) { return }
+    $script:TimerClosed = $true
+    $handle = $script:TimerHandle
+    $ps = $script:TimerPs
+    $rs = $script:TimerRunspace
+    $script:TimerHandle = $null
+    $script:TimerPs = $null
+    $script:TimerRunspace = $null
+    if ($ps -and $handle) {
+        try { $null = $ps.EndInvoke($handle) } catch {}
+    }
+    if ($ps) {
+        try { $ps.Dispose() } catch {}
+    }
+    if ($rs) {
+        try { $rs.Close() } catch {}
+        try { $rs.Dispose() } catch {}
+    }
+}
+
+function Start-RunTimer {
+    if ($script:TimerPs) { return }
+    $script:RunStartedAt = Get-Date
+    # Wall-clock feedback only. Not a measure of network or work progress.
+    Write-RunStatus 'In progress...' -AlwaysShow
+    $rs = $null
+    $ps = $null
+    try {
+        $script:TimerCancel = New-Object System.Threading.ManualResetEvent -ArgumentList @($false)
+        $global:HermesWeaknetTimerCancel = $script:TimerCancel
+        # Share this host so elapsed lines use Write-Host, like other wrapper lines.
+        # A runspace without this host does not deliver Write-Host to the console.
+        $rs = [runspacefactory]::CreateRunspace($Host)
+        $rs.Open()
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+        $null = $ps.AddScript({
+            param($cancel, $startedAt, $logPath, $mutex)
+            try {
+                while ($true) {
+                    $signaled = $false
+                    try { $signaled = $cancel.WaitOne(15000) } catch { break }
+                    if ($signaled) { break }
+                    try { if ($cancel.WaitOne(0)) { break } } catch { break }
+                    $elapsed = (Get-Date) - $startedAt
+                    if ($elapsed.Ticks -lt 0) { $elapsed = [TimeSpan]::Zero }
+                    $text = 'Elapsed: {0:00}:{1:00}:{2:00}' -f [int][math]::Floor($elapsed.TotalHours), $elapsed.Minutes, $elapsed.Seconds
+                    try { Write-Host $text } catch {}
+                    $acquired = $false
+                    try {
+                        if ($mutex) {
+                            try {
+                                $acquired = $mutex.WaitOne(2000)
+                            } catch [System.Threading.AbandonedMutexException] {
+                                $acquired = $true
+                            }
+                        }
+                        Add-Content -LiteralPath $logPath -Value $text -Encoding UTF8
+                    } catch {
+                    } finally {
+                        if ($acquired) {
+                            try { [void]$mutex.ReleaseMutex() } catch {}
+                        }
+                    }
+                }
+            } catch {}
+        }).AddArgument($script:TimerCancel).AddArgument($script:RunStartedAt).AddArgument($Log).AddArgument($script:LogMutex)
+        $script:TimerRunspace = $rs
+        $script:TimerPs = $ps
+        $script:TimerHandle = $ps.BeginInvoke()
+    } catch {
+        Write-Host 'Elapsed timer could not start. The run will continue.'
+        Add-LogRaw 'Elapsed timer could not start. The run will continue.'
+        if ($ps) { try { $ps.Dispose() } catch {} }
+        if ($rs) {
+            try { $rs.Close() } catch {}
+            try { $rs.Dispose() } catch {}
+        }
+        $script:TimerPs = $null
+        $script:TimerRunspace = $null
+        $script:TimerHandle = $null
+        $script:TimerClosed = $true
+    }
+}
+
+function Exit-Script {
+    param(
+        [Parameter(Position = 0)]
+        $Code = 1,
+        [switch]$Completed
+    )
+    $exitCode = 1
+    if ($null -ne $Code -and ("$Code" -match '^-?\d+$')) {
+        $exitCode = [int]$Code
+    }
+    if ($Completed -and $exitCode -ne 0) {
+        $Completed = $false
+    }
+    Stop-RunTimer
+    Close-RunTimer
+    if ($script:LockHeld) {
+        Remove-Item -LiteralPath $Lock -ErrorAction SilentlyContinue
+        $script:LockHeld = $false
+    }
+    if ($Completed) {
+        Write-RunStatus 'Completed.'
+    } else {
+        Write-RunStatus 'Stopped.'
+    }
+    exit $exitCode
+}
+
 if ($PrewarmOnly -and $Apply) {
     Write-Host 'Refusing: -PrewarmOnly and -Apply together.'
-    exit 1
+    Exit-Script 1
 }
 
 function Test-HermesInstall([string]$dir) {
@@ -31,7 +210,7 @@ $ProfileHome = $env:HERMES_HOME
 if ($InstallRoot) {
     if (-not (Test-HermesInstall $InstallRoot)) {
         Write-Host 'ERROR: -InstallRoot must be the directory that contains bin\hermes.exe. Do not pass the profile directory, and do not edit this script.'
-        exit 1
+        Exit-Script 1
     }
     $HermesHome = $InstallRoot
 } elseif (Test-HermesInstall $ProfileHome) {
@@ -46,7 +225,7 @@ if (-not $HermesHome) {
 }
 if (-not $HermesHome) {
     Write-Host 'ERROR: bin\hermes.exe not found under %LOCALAPPDATA%\hermes. Pass -InstallRoot as the directory that contains the CLI. Do not set HERMES_HOME to the profile directory, and do not copy this script into the install root.'
-    exit 1
+    Exit-Script 1
 }
 $Root      = Join-Path $HermesHome 'hermes-agent'
 $ToolsDir  = Join-Path $HermesHome 'tools'
@@ -54,20 +233,6 @@ $HermesCli = Join-Path $HermesHome 'bin\hermes.exe'
 $Exe       = Join-Path $Root 'apps\desktop\release\win-unpacked\Hermes.exe'
 $Log       = Join-Path $HermesHome 'hermes-weaknet-update.log'
 $Lock      = Join-Path $HermesHome 'hermes-weaknet-update.lock'
-
-function Log([string]$m) {
-    $line = "{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m
-    Write-Host $line
-    try { Add-Content -LiteralPath $Log -Value $line -Encoding UTF8 } catch {}
-}
-
-function Exit-Script([int]$code) {
-    if ($script:LockHeld) {
-        Remove-Item -LiteralPath $Lock -ErrorAction SilentlyContinue
-        $script:LockHeld = $false
-    }
-    exit $code
-}
 
 $FactsPath = Join-Path $ToolsDir 'facts.json'
 $PyExe = $null
@@ -108,6 +273,7 @@ $ElectronMirror = 'https://cdn.npmmirror.com/binaries/electron/'
 $ElectronBuilderMirror = 'https://cdn.npmmirror.com/binaries/'
 
 Set-Content -LiteralPath $Log -Value ("==== hermes-weaknet-update " + (Get-Date) + " (PrewarmOnly=$PrewarmOnly Apply=$Apply) ====") -Encoding UTF8
+$script:LogReady = $true
 Log "=== start (Root=$Root) ==="
 if ($ProfileHome -and ($ProfileHome -ne $HermesHome)) {
     Log "HERMES_HOME is a profile directory, not the install root. Using $HermesHome"
@@ -130,7 +296,7 @@ if (Test-Path -LiteralPath $Lock) {
         $alive = Get-Process -Id ([int]$oldPid) -ErrorAction SilentlyContinue
         if ($alive) {
             Log "ERROR: another instance is running (pid $oldPid). Stop."
-            exit 9
+            Exit-Script 9
         }
     }
     Log "stale lock removed"
@@ -535,12 +701,19 @@ if e_ver:
         print(f"[A4] Prewarmed Electron v{e_ver} zip in {time.time()-t0:.1f}s", flush=True)
 '@
 
+# Planned work starts here. Time spent resolving the install is not included.
+Start-RunTimer
 $tmpPy = Join-Path $HermesHome "hermes-weaknet-prewarm-$PID.py"
 Set-Content -LiteralPath $tmpPy -Value $pyPrewarm -Encoding UTF8
 & $PyExe -I $tmpPy $Root $Branch $BatchSize $Segment 2>&1 | ForEach-Object { Log ("  prewarm| " + $_) }
 $prewarmCode = $LASTEXITCODE
 Remove-Item -LiteralPath $tmpPy -ErrorAction SilentlyContinue
 
+if ($null -eq $prewarmCode -or ("$prewarmCode" -notmatch '^-?\d+$')) {
+    $prewarmCode = 1
+} else {
+    $prewarmCode = [int]$prewarmCode
+}
 if ($prewarmCode -ne 0) {
     Log "STOP: prewarm not green (exit $prewarmCode). Desktop not stopped."
     Exit-Script $prewarmCode
@@ -549,7 +722,7 @@ Log "prewarm checks passed (missing_blobs=0). This is not a finished update and 
 
 if (-not $Apply) {
     Log "=== prewarm only. No checkout, no Hermes stop, no hermes update. ==="
-    Exit-Script 0
+    Exit-Script 0 -Completed
 }
 
 Log "--- Apply: stop Hermes desktop ---"
@@ -597,7 +770,16 @@ for ($attempt = 1; $attempt -le $GitMirrors.Count; $attempt++) {
     if ($code -eq 0) { break }
     if ($attempt -lt $GitMirrors.Count) { Start-Sleep -Seconds 15 }
 }
+if ($null -eq $code -or ("$code" -notmatch '^-?\d+$')) {
+    $code = 1
+} else {
+    $code = [int]$code
+}
 if ($code -ne 0) {
+    # Failure-path cleanup starts here. Stop the timer first. Signaling it
+    # does not wait for the 15 second interval and does not block the
+    # environment cleanup or Gateway restart below.
+    Stop-RunTimer
     Log "STOP: mirror attempts failed. Not falling through to the upstream host."
 }
 foreach ($k in $envKeysToClean) {
@@ -606,10 +788,13 @@ foreach ($k in $envKeysToClean) {
 Log ("update exit = " + $code)
 Log "--- restart gateway with a clean environment ---"
 & $HermesCli -p default gateway restart --yes 2>&1 | ForEach-Object { Log ("  gw| " + $_) }
-& $HermesCli --version 2>&1 | ForEach-Object { Log ("  version| " + $_) }
-if (Test-Path -LiteralPath $Exe) {
-    Start-Process -FilePath $Exe
-    Log "relaunched desktop"
+if ($code -eq 0) {
+    & $HermesCli --version 2>&1 | ForEach-Object { Log ("  version| " + $_) }
+    if (Test-Path -LiteralPath $Exe) {
+        Start-Process -FilePath $Exe
+        Log "relaunched desktop"
+    }
+    Log "=== apply finished ==="
+    Exit-Script $code -Completed
 }
-Log "=== apply finished ==="
 Exit-Script $code
