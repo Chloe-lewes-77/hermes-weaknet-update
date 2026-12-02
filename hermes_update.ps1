@@ -306,7 +306,7 @@ Set-Content -LiteralPath $Lock -Value "$PID" -Encoding ASCII
 $script:LockHeld = $true
 
 $pyPrewarm = @'
-import os, sys, time, json, shutil, hashlib, tempfile, subprocess, urllib.request
+import os, sys, time, json, hashlib, tempfile, subprocess, urllib.request
 from pathlib import Path
 
 repo = Path(sys.argv[1])
@@ -752,17 +752,19 @@ def _a4_classify(dest, meta):
     return info
 
 def _a4_publish_official(src, g_dest, exp_sha):
-    # Copy into a unique temp in the official-cache directory, hash the temp,
-    # then replace. Do not copy2 onto the formal file. Do not delete it first.
+    # Write into a unique temp in the official-cache directory on a writable
+    # handle, flush and fsync that handle, then hash, then replace.
+    # Do not copy2 onto the formal file. Do not delete it first.
     tmp = None
     try:
         g_dest.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=g_dest.name + ".", suffix=".part", dir=g_dest.parent)
         tmp = Path(tmp_name)
-        os.close(fd)
-        shutil.copy2(src, tmp)
-        with open(tmp, "rb") as f:
-            os.fsync(f.fileno())
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            while chunk := inp.read(1024 * 1024):
+                out.write(chunk)
+            out.flush()
+            os.fsync(out.fileno())
         if _a4_sha256_file(tmp) != exp_sha:
             raise RuntimeError("official-cache temp SHA256 mismatch")
         os.replace(tmp, g_dest)
@@ -880,9 +882,9 @@ def _a4_prepare(e_ver, fname, m_dir, m_dest, g_dest):
         accept(m, m_meta)
         accept(g, g_meta)
 
-    if m["state"] == "valid" and g["state"] == "valid":
+    if m["state"] == "valid" and g["state"] == "valid" and m["expected"] == g["expected"]:
         print(
-            f"[A4] Electron v{e_ver} zip reused; each cache file matched its expected SHA-256 "
+            f"[A4] Electron v{e_ver} zip reused; both cache files matched the same expected SHA-256 "
             "(not official-authenticity or mirror-injection proof)",
             flush=True,
         )
