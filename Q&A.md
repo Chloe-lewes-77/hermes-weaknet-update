@@ -52,19 +52,19 @@ Both fetch paths set `gc.auto=0` and `maintenance.auto=false`. Those settings di
 
 The filename, age, and size of a `tmp_*` file do not establish which process created it, whether that process has finished, or whether the file is still in use. The wrapper's own instance lock does not lock out unrelated Git processes.
 
-**Confirmed handling principle:** this wrapper does not take responsibility for deciding the ownership or lifecycle of unknown temporary pack files. It must not proactively delete, move, or otherwise take over `tmp_*` files whose ownership and lifecycle it cannot establish. A failed or interrupted prewarm remains a failed prewarm; do not try to make it green by cleaning up files in the shared Git object database. This is the locked rule. Blob `5318487150ca` does not follow it: the A1 loop still deletes `tmp_*` files it can, as recorded under Current implementation status.
+**Confirmed handling principle:** this wrapper does not take responsibility for deciding the ownership or lifecycle of unknown temporary pack files. It must not proactively delete, move, or otherwise take over `tmp_*` files whose ownership and lifecycle it cannot establish. A failed or interrupted prewarm remains a failed prewarm; do not try to make it green by cleaning up files in the shared Git object database. This is the locked rule. Blob `448d410f40db` follows it for this gap: the A1 loop that deleted `tmp_*` files is no longer in the script. Startup acknowledgement and the `tmp_*` baseline and final comparison remain locked and unimplemented, as recorded under Current implementation status.
 
 This is a scope boundary, not a claim that temporary pack files are always harmless or that Git will always clean them up. The wrapper is a weak-network prewarm tool, not a Git object-database repair or garbage-collection manager.
 
 ### Startup acknowledgement for process PATH changes
 
-This section is a locked rule. `hermes_update.ps1` blob `5318487150ca` does not implement it. The order the script uses today is under Current implementation status.
+This section is a locked rule. `hermes_update.ps1` blob `448d410f40db` does not implement it. The order the script uses today is under Current implementation status.
 
 Before making the changes listed below, the script must obtain the user's active acknowledgement for the current run. The acknowledgement applies to double-click launch, direct PowerShell invocation, the default invocation, `-PrewarmOnly`, and `-Apply`.
 
 The script may first resolve the installation root, read `facts.json`, and determine which bundled Git and Python directories would be used. If the required bundled Python cannot be found, the script must exit before modifying PATH. The acknowledgement must then occur before the script modifies the current process PATH, acquires its execution lock, overwrites the log, or begins prewarm work.
 
-The acknowledgement text must describe the required behavior for the Git and Python found on that run. The missing-Python order below is not what blob `5318487150ca` does:
+The acknowledgement text must describe the required behavior for the Git and Python found on that run. The missing-Python order below is not what blob `448d410f40db` does:
 
 - If Hermes-bundled `git.exe` is found, the script prepends the `cmd` directory containing that executable to the current process's `PATH`. If it is not found, Git commands continue to resolve using the existing process `PATH`.
 - If Hermes-bundled Python is found, its directory is prepended to the current process's `PATH`. The required behavior, when it is not found, is to exit before modifying `PATH`.
@@ -95,7 +95,7 @@ These are observations of the difference between two snapshots, not claims about
 
 ### Current implementation status
 
-Blob `5318487150ca` does not implement the startup acknowledgement, the prewarm `tmp_*` baseline, or the final comparison and report. The BAT's any-key continuation is not that acknowledgement. The rules above stay locked. They are not a description of what the script already does.
+Blob `448d410f40db` does not implement the startup acknowledgement, the prewarm `tmp_*` baseline, or the final comparison and report. The BAT's any-key continuation is not that acknowledgement. Those rules stay locked. They are not a description of what the script already does.
 
 What this blob does, in order:
 
@@ -105,11 +105,11 @@ What this blob does, in order:
 4. Only after that write does a missing bundled Python exit (`ERROR: PM Python not found`). The log has already been overwritten. If a bundled Git was found, its directory is already on `PATH`. The Python directory itself is prepended only when a Python executable was found, so this particular exit does not prepend a Python directory. The locked order is different: exit when bundled Python is missing before any `PATH` change, and obtain acknowledgement before the `PATH` change, the lock, and the log overwrite.
 5. The lock file is written after that missing-Python check.
 
-The A1 portion of the embedded prewarm Python still lists `tmp_*` under `.git/objects/pack`, calls `os.chmod`, then `unlink`. On success it prints that it removed the leftover temp pack. `OSError` is ignored. The locked principle is to leave unattributed `tmp_*` packs alone. This loop still deletes the ones it can. Until that deletion is gone, a baseline/final comparison cannot be evidence that the script left those files untouched; files this loop removes can show up as no longer observed.
+The A1 portion of the embedded prewarm Python no longer lists `tmp_*` under `.git/objects/pack` or calls `os.chmod` and `unlink` on them. That deletion loop is no longer in the script, and the locked principle is followed for this gap. The startup acknowledgement, the prewarm `tmp_*` baseline, and the final comparison and report remain unimplemented.
 
 A Python `sys.exit` from A0, A1, or A4 returns to PowerShell. The script logs `STOP: prewarm not green` and calls `Exit-Script`. Those exits can run the script's own cleanup, so the locked comparison and report would have to include them. Forcing the process to end before `Exit-Script` is a different case.
 
-This Q&A records the confirmed policy and the gap. It does not claim that the acknowledgement or the `tmp_*` rule has already been implemented.
+This Q&A records the confirmed policy and the remaining gap. It does not claim that the acknowledgement or the `tmp_*` baseline and comparison have already been implemented.
 
 ## Existing integrity checks: scope, ownership, and evolution
 
@@ -147,7 +147,7 @@ This Q&A records the confirmed policy and the gap. It does not claim that the ac
 
 ### Electron artifact cache copying
 
-**Current implementation status:** Copying the zip into the official-URL-derived cache slot still happens in blob `5318487150ca`. Whether to keep that copy is still an open decision. This change hardens the copy that was already there. It does not remove the copy, and it does not decide that the copy is required.
+**Current implementation status:** Copying the zip into the official-URL-derived cache slot still happens in blob `448d410f40db`. Whether to keep that copy is still an open decision. This change hardens the copy that was already there. It does not remove the copy, and it does not decide that the copy is required.
 
 During A4 prewarm—including the default invocation with no mode parameter, an explicit `-PrewarmOnly`, or the prewarm phase of `-Apply`—the wrapper does not skip because both zip files exist. Each slot is checked on its own. Both are reused only when each is valid and the stored expected SHA-256 values are the same; each zip is still hashed. If the mirror slot is valid and the official slot's expected digest differs, the official slot is rebuilt from the mirror zip. That reuse does not need the network when the sidecars are usable and the expected digests match.
 
@@ -174,7 +174,7 @@ This record does not change the component-by-component evaluation of verificatio
 
 ## Private interface dependency checks
 
-The check in this section is locked. Blob `5318487150ca` does not implement it.
+The check in this section is locked. Blob `448d410f40db` does not implement it.
 
 The wrapper depends on private Hermes interfaces. Before executing any steps that rely on these interfaces, it must check that every module and imported name actually required by the wrapper can be imported.
 
@@ -283,7 +283,7 @@ The failure path must not run `hermes --version`, relaunch the desktop applicati
 
 **Completion wording:** `hermes update` returning exit code 0 means only that the native Hermes update command reported success; it is not an independent verification by the wrapper that the installation is healthy or internally consistent. The wrapper may retain version output as logging on the success path, but must not describe that output as verification or use it as an independent verification gate. The marker `=== apply finished ===` is reserved for an Apply flow that reaches its success-path completion after the native update command reports success. It does not mean that the wrapper has independently verified installation health or consistency.
 
-**Current implementation status:** In blob `5318487150ca`, a non-zero `hermes update` exit stops the run timer, logs that the mirror attempts failed and that the run is not falling through to the upstream host, clears the injected environment variables, restarts the Gateway, and returns that original exit code through `Exit-Script` without `-Completed`. The status is `Stopped.` This path does not run `hermes --version`, relaunch the desktop, or emit `=== apply finished ===`. The Gateway restart result does not change the exit code.
+**Current implementation status:** In blob `448d410f40db`, a non-zero `hermes update` exit stops the run timer, logs that the mirror attempts failed and that the run is not falling through to the upstream host, clears the injected environment variables, restarts the Gateway, and returns that original exit code through `Exit-Script` without `-Completed`. The status is `Stopped.` This path does not run `hermes --version`, relaunch the desktop, or emit `=== apply finished ===`. The Gateway restart result does not change the exit code.
 
 When that exit code is 0, the same variable cleanup and Gateway restart run first. Only then does the script run `hermes --version` and log the output, relaunch the desktop if `Hermes.exe` exists, emit `=== apply finished ===`, and call `Exit-Script -Completed`, which uses the `Completed.` status. The version line is still a log. It is not a verification gate.
 
@@ -370,7 +370,7 @@ The wrapper must not add a key-press wait solely because it now prints a status 
 
 ### Timer
 
-**Locked rule, not implemented:** the timer starts after the startup acknowledgement, and time spent waiting for that acknowledgement is not included. Blob `5318487150ca` has no acknowledgement, so the timer does not start after one.
+**Locked rule, not implemented:** the timer starts after the startup acknowledgement, and time spent waiting for that acknowledgement is not included. Blob `448d410f40db` has no acknowledgement, so the timer does not start after one.
 
 **What the script does today:** `Start-RunTimer` runs when planned prewarm work begins. That is after install resolution, the `PATH` edits, the log replacement, and the lock, and immediately before the prewarm Python file is written and run. It prints `In progress...`, then prints `Elapsed:` as hours, minutes, and seconds about every 15 seconds, on the console and in the run log. Time spent resolving the install is outside that interval. If the timer cannot start, the script prints `Elapsed timer could not start. The run will continue.` and continues. An exit before `Start-RunTimer` does not print `In progress...`.
 
