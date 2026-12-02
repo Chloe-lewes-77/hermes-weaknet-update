@@ -19,7 +19,7 @@ Before any service is stopped it always, regardless of how many commits behind:
 
 Prewarm writes to the object store and caches. After a successful A0 tip recheck, it updates the local `origin/<branch>` ref to the pinned SHA before A1 begins; an A0 exit 2 does not reach that update. Prewarm does not check out the worktree and it does not stop Hermes. A failed prewarm leaves the desktop running.
 
-`hermes update` itself is opt-in (`-Apply`). That path can still use the network. Do not treat a successful prewarm as a finished update. An earlier script revision published in this repository completed an -Apply run once on one Windows machine. That run used blob ba37bbf5e968, not the current blob a6a79ec1c363; see the observed scope below.
+`hermes update` itself is opt-in (`-Apply`). That path can still use the network. Do not treat a successful prewarm as a finished update. An earlier script revision published in this repository completed an `-Apply` run once on one Windows machine. That run used blob `ba37bbf5e968`, not the current blob `a6a79ec1c363`; see the observed scope below.
 
 `$Branch` defaults to `main`. When the parameter is omitted, prewarm and `-Apply` use that same default. The wrapper chooses this default itself; it does not inspect, infer, or preserve the update channel configured by the local installation. To target `stable` or another branch, pass `-Branch` explicitly. During prewarm, that name is looked up as a branch in the official `NousResearch/hermes-agent` repository. For `-Apply`, the wrapper passes the same name to `hermes update --branch` and does not rewrite the installed repository's remote configuration. Explicitly supplying another branch is not a compatibility guarantee for every branch.
 
