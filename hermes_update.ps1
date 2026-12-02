@@ -306,7 +306,7 @@ Set-Content -LiteralPath $Lock -Value "$PID" -Encoding ASCII
 $script:LockHeld = $true
 
 $pyPrewarm = @'
-import os, sys, time, json, shutil, hashlib, tempfile, subprocess, urllib.request
+import os, sys, time, json, hashlib, tempfile, subprocess, urllib.request
 from pathlib import Path
 
 repo = Path(sys.argv[1])
@@ -666,6 +666,251 @@ with tempfile.TemporaryDirectory(prefix="hermes-uv-prewarm-", ignore_cleanup_err
 desk_pkg = json.loads(subprocess.check_output(
     ["git", "-C", str(repo), "show", f"{target_ref}:apps/desktop/package.json"], text=True
 ))
+def _a4_fail(msg):
+    print(f"[A4] ERROR: {msg}", flush=True)
+    sys.exit(4)
+
+def _a4_sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+def _a4_meta_path(dest):
+    # Sidecar beside the zip. Not a cache hit. Stores the expected digest
+    # this tool accepted. Not proof the zip came from official Electron or GitHub.
+    return dest.with_name(dest.name + ".expected-sha256")
+
+def _a4_read_expected(path):
+    # A partial or altered sidecar is unusable metadata, not an expected digest.
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) != 65 or data[-1:] != b"\n":
+        return None
+    body = data[:-1]
+    if any(b not in b"0123456789abcdef" for b in body):
+        return None
+    return body.decode("ascii")
+
+def _a4_write_expected(path, digest):
+    # digest is the expected value from SHASUMS or from the check that
+    # already accepted the source file. Never a hash of an unverified file.
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        raise OSError("refusing to store an expected digest that is not 64 lowercase hex characters")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(digest.encode("ascii") + b"\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+def _a4_expected_from_shasums(text, name):
+    # Match the filename as its own field. A substring test would also hit
+    # electron-v*-win32-x64.zip.blockmap, which shares the zip name as a prefix.
+    found = None
+    for raw in text.splitlines():
+        parts = raw.split()
+        if len(parts) != 2:
+            continue
+        digest, field = parts
+        if field.startswith("*"):
+            field = field[1:]
+        if field != name:
+            continue
+        lowered = digest.lower()
+        if len(lowered) != 64 or any(c not in "0123456789abcdef" for c in lowered):
+            continue
+        if found is not None and found != lowered:
+            return None
+        found = lowered
+    return found
+
+def _a4_classify(dest, meta):
+    info = {"state": "absent", "expected": None, "digest": None}
+    if not dest.is_file():
+        return info
+    try:
+        info["digest"] = _a4_sha256_file(dest)
+    except OSError:
+        info["state"] = "unusable"
+        return info
+    expected = _a4_read_expected(meta)
+    if expected is None:
+        info["state"] = "missing_meta"
+        return info
+    info["expected"] = expected
+    info["state"] = "valid" if info["digest"] == expected else "mismatch"
+    return info
+
+def _a4_publish_official(src, g_dest, exp_sha):
+    # Write into a unique temp in the official-cache directory on a writable
+    # handle, flush and fsync that handle, then hash, then replace.
+    # Do not copy2 onto the formal file. Do not delete it first.
+    tmp = None
+    try:
+        g_dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=g_dest.name + ".", suffix=".part", dir=g_dest.parent)
+        tmp = Path(tmp_name)
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            while chunk := inp.read(1024 * 1024):
+                out.write(chunk)
+            out.flush()
+            os.fsync(out.fileno())
+        if _a4_sha256_file(tmp) != exp_sha:
+            raise RuntimeError("official-cache temp SHA256 mismatch")
+        os.replace(tmp, g_dest)
+        tmp = None
+    except Exception as exc:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+        _a4_fail(f"could not replace official-cache zip ({exc}). Previous formal file left in place.")
+    try:
+        _a4_write_expected(_a4_meta_path(g_dest), exp_sha)
+    except OSError as exc:
+        _a4_fail(
+            "official-cache zip is in place but expected-SHA metadata was not written "
+            f"({exc}). Not reporting success."
+        )
+
+def _a4_download_mirror(m_dir, fname, m_dest, exp_sha):
+    # Existing mirror download: temp beside the mirror zip, hash while
+    # downloading, atomic replace. Metadata is written only after replace.
+    tmp_z = m_dest.with_suffix(".tmp")
+    try:
+        m_dest.parent.mkdir(parents=True, exist_ok=True)
+        h = hashlib.sha256()
+        req = urllib.request.Request(
+            f"{m_dir}/{fname}", headers={"User-Agent": "hermes-weaknet-update"}
+        )
+        with urllib.request.urlopen(req, timeout=180) as resp, open(tmp_z, "wb") as out:
+            while chunk := resp.read(1024 * 1024):
+                out.write(chunk)
+                h.update(chunk)
+            out.flush()
+            os.fsync(out.fileno())
+        if h.hexdigest() != exp_sha:
+            tmp_z.unlink(missing_ok=True)
+            _a4_fail("Electron SHA256 mismatch")
+        try:
+            tmp_z.replace(m_dest)
+        except OSError as exc:
+            tmp_z.unlink(missing_ok=True)
+            _a4_fail(f"could not replace mirror-cache zip ({exc}). Previous formal file left in place.")
+    except SystemExit:
+        raise
+    except Exception as exc:
+        tmp_z.unlink(missing_ok=True)
+        _a4_fail(
+            "Electron zip download failed "
+            f"({type(exc).__name__}: {exc}). Stop. Cache not written."
+        )
+    try:
+        _a4_write_expected(_a4_meta_path(m_dest), exp_sha)
+    except OSError as exc:
+        _a4_fail(
+            "mirror-cache zip is in place but expected-SHA metadata was not written "
+            f"({exc}). Not reporting success."
+        )
+
+def _a4_prepare(e_ver, fname, m_dir, m_dest, g_dest):
+    # Same-origin SHA-256 can catch truncation, damage, and an incomplete copy.
+    # It cannot show that the checksum file and the zip were not replaced together.
+    m_meta = _a4_meta_path(m_dest)
+    g_meta = _a4_meta_path(g_dest)
+    shasums_text = None
+
+    def read_shasums():
+        nonlocal shasums_text
+        if shasums_text is None:
+            req = urllib.request.Request(
+                f"{m_dir}/SHASUMS256.txt",
+                headers={"User-Agent": "hermes-weaknet-update"},
+            )
+            shasums_text = urllib.request.urlopen(req, timeout=20).read().decode("utf-8")
+        return shasums_text
+
+    def require_expected():
+        try:
+            text = read_shasums()
+        except Exception as exc:
+            _a4_fail(
+                "could not obtain SHASUMS256.txt "
+                f"({type(exc).__name__}: {exc}). Stop. Cache not written."
+            )
+        exp = _a4_expected_from_shasums(text, fname)
+        if not exp:
+            _a4_fail("SHASUMS256.txt has no entry for the zip. Stop. Cache not written.")
+        return exp
+
+    m = _a4_classify(m_dest, m_meta)
+    g = _a4_classify(g_dest, g_meta)
+    if m["state"] == "missing_meta" or g["state"] == "missing_meta":
+        exp = None
+        try:
+            exp = _a4_expected_from_shasums(read_shasums(), fname)
+        except Exception as exc:
+            print(
+                "[A4] expected SHA-256 unavailable "
+                f"({type(exc).__name__}: {exc}). "
+                "Zip without usable metadata is not accepted.",
+                flush=True,
+            )
+        def accept(slot, meta):
+            if slot["state"] != "missing_meta":
+                return
+            if exp and slot["digest"] == exp:
+                try:
+                    _a4_write_expected(meta, exp)
+                except OSError as exc:
+                    _a4_fail(
+                        "verified zip is in place but expected-SHA metadata was not written "
+                        f"({exc}). Not reporting success."
+                    )
+                slot["state"] = "valid"
+                slot["expected"] = exp
+            else:
+                slot["state"] = "rejected"
+        accept(m, m_meta)
+        accept(g, g_meta)
+
+    if m["state"] == "valid" and g["state"] == "valid" and m["expected"] == g["expected"]:
+        print(
+            f"[A4] Electron v{e_ver} zip reused; both cache files matched the same expected SHA-256 "
+            "(not official-authenticity or mirror-injection proof)",
+            flush=True,
+        )
+        return
+    if m["state"] == "valid":
+        t0 = time.time()
+        _a4_publish_official(m_dest, g_dest, m["expected"])
+        print(
+            f"[A4] Rebuilt official-URL cache for Electron v{e_ver} from the mirror zip "
+            f"after the temp file matched the expected SHA-256 in {time.time()-t0:.1f}s",
+            flush=True,
+        )
+        return
+
+    t0 = time.time()
+    exp = require_expected()
+    _a4_download_mirror(m_dir, fname, m_dest, exp)
+    if g["state"] == "valid" and g["expected"] == exp:
+        print(
+            "[A4] Official-URL cache already matched this expected SHA-256; not overwritten.",
+            flush=True,
+        )
+    else:
+        _a4_publish_official(m_dest, g_dest, exp)
+    print(f"[A4] Prewarmed Electron v{e_ver} zip in {time.time()-t0:.1f}s", flush=True)
+
 e_ver = desk_pkg.get("devDependencies", {}).get("electron")
 if e_ver:
     fname = f"electron-v{e_ver}-win32-x64.zip"
@@ -674,31 +919,7 @@ if e_ver:
     e_cache = Path(os.environ["LOCALAPPDATA"]) / "electron" / "Cache"
     m_dest = e_cache / hashlib.sha256(m_dir.encode()).hexdigest() / fname
     g_dest = e_cache / hashlib.sha256(g_dir.encode()).hexdigest() / fname
-    if m_dest.is_file() and g_dest.is_file():
-        print(f"[A4] Electron v{e_ver} zip already cached (version unchanged is not a mirror-injection proof)", flush=True)
-    else:
-        t0 = time.time()
-        req_sha = urllib.request.Request(f"{m_dir}/SHASUMS256.txt", headers={"User-Agent": "hermes-weaknet-update"})
-        shasums = urllib.request.urlopen(req_sha, timeout=20).read().decode("utf-8")
-        exp_sha = next((l.split()[0].strip() for l in shasums.splitlines() if fname in l), None)
-        if not exp_sha:
-            print("[A4] ERROR: SHASUMS256.txt has no entry for the zip. Stop. Cache not written.", flush=True)
-            sys.exit(4)
-        m_dest.parent.mkdir(parents=True, exist_ok=True)
-        g_dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp_z = m_dest.with_suffix(".tmp")
-        h = hashlib.sha256()
-        with urllib.request.urlopen(urllib.request.Request(f"{m_dir}/{fname}", headers={"User-Agent": "hermes-weaknet-update"}), timeout=180) as resp, open(tmp_z, "wb") as f:
-            while chunk := resp.read(1024 * 1024):
-                f.write(chunk)
-                h.update(chunk)
-        if h.hexdigest() != exp_sha:
-            tmp_z.unlink(missing_ok=True)
-            print("[A4] ERROR: Electron SHA256 mismatch", flush=True)
-            sys.exit(4)
-        tmp_z.replace(m_dest)
-        shutil.copy2(m_dest, g_dest)
-        print(f"[A4] Prewarmed Electron v{e_ver} zip in {time.time()-t0:.1f}s", flush=True)
+    _a4_prepare(e_ver, fname, m_dir, m_dest, g_dest)
 '@
 
 # Planned work starts here. Time spent resolving the install is not included.

@@ -52,19 +52,19 @@ Both fetch paths set `gc.auto=0` and `maintenance.auto=false`. Those settings di
 
 The filename, age, and size of a `tmp_*` file do not establish which process created it, whether that process has finished, or whether the file is still in use. The wrapper's own instance lock does not lock out unrelated Git processes.
 
-**Confirmed handling principle:** this wrapper does not take responsibility for deciding the ownership or lifecycle of unknown temporary pack files. It must not proactively delete, move, or otherwise take over `tmp_*` files whose ownership and lifecycle it cannot establish. A failed or interrupted prewarm remains a failed prewarm; do not try to make it green by cleaning up files in the shared Git object database. This is the locked rule. Blob `a6a79ec1c363` does not follow it: the A1 loop still deletes `tmp_*` files it can, as recorded under Current implementation status.
+**Confirmed handling principle:** this wrapper does not take responsibility for deciding the ownership or lifecycle of unknown temporary pack files. It must not proactively delete, move, or otherwise take over `tmp_*` files whose ownership and lifecycle it cannot establish. A failed or interrupted prewarm remains a failed prewarm; do not try to make it green by cleaning up files in the shared Git object database. This is the locked rule. Blob `6e633d27592f` does not follow it: the A1 loop still deletes `tmp_*` files it can, as recorded under Current implementation status.
 
 This is a scope boundary, not a claim that temporary pack files are always harmless or that Git will always clean them up. The wrapper is a weak-network prewarm tool, not a Git object-database repair or garbage-collection manager.
 
 ### Startup acknowledgement for process PATH changes
 
-This section is a locked rule. `hermes_update.ps1` blob `a6a79ec1c363` does not implement it. The order the script uses today is under Current implementation status.
+This section is a locked rule. `hermes_update.ps1` blob `6e633d27592f` does not implement it. The order the script uses today is under Current implementation status.
 
 Before making the changes listed below, the script must obtain the user's active acknowledgement for the current run. The acknowledgement applies to double-click launch, direct PowerShell invocation, the default invocation, `-PrewarmOnly`, and `-Apply`.
 
 The script may first resolve the installation root, read `facts.json`, and determine which bundled Git and Python directories would be used. If the required bundled Python cannot be found, the script must exit before modifying PATH. The acknowledgement must then occur before the script modifies the current process PATH, acquires its execution lock, overwrites the log, or begins prewarm work.
 
-The acknowledgement text must describe the required behavior for the Git and Python found on that run. The missing-Python order below is not what blob `a6a79ec1c363` does:
+The acknowledgement text must describe the required behavior for the Git and Python found on that run. The missing-Python order below is not what blob `6e633d27592f` does:
 
 - If Hermes-bundled `git.exe` is found, the script prepends the `cmd` directory containing that executable to the current process's `PATH`. If it is not found, Git commands continue to resolve using the existing process `PATH`.
 - If Hermes-bundled Python is found, its directory is prepended to the current process's `PATH`. The required behavior, when it is not found, is to exit before modifying `PATH`.
@@ -95,7 +95,7 @@ These are observations of the difference between two snapshots, not claims about
 
 ### Current implementation status
 
-Blob `a6a79ec1c363` (main `cf84dbc`) does not implement the startup acknowledgement, the prewarm `tmp_*` baseline, or the final comparison and report. The BAT's any-key continuation is not that acknowledgement. The rules above stay locked. They are not a description of what the script already does.
+Blob `6e633d27592f` does not implement the startup acknowledgement, the prewarm `tmp_*` baseline, or the final comparison and report. The BAT's any-key continuation is not that acknowledgement. The rules above stay locked. They are not a description of what the script already does.
 
 What this blob does, in order:
 
@@ -118,10 +118,14 @@ This Q&A records the confirmed policy and the gap. It does not claim that the ac
 ### Current implementation and verified behavior
 
 1. **A4 — Electron ZIP**
-   - The wrapper computes SHA-256 only when it actually downloads the Electron ZIP. It obtains the expected value from `SHASUMS256.txt` in the same `cdn.npmmirror.com` version directory.
-   - A mismatch deletes the temporary download and exits with code 4.
-   - When the target files are already present in both the mirror-cache and official-cache paths, the script skips the download and does not recompute the hash.
-   - The expected hash and ZIP come from the same mirror. This can detect transfer corruption or inconsistency with that mirror's checksum list, but it is not an independent proof of official origin or authenticity.
+   - The mirror-cache slot and the official-URL-derived cache slot are judged separately. Presence is not validity. A slot is valid only when the zip is present, a usable local expected-SHA sidecar is present, and a freshly computed SHA-256 of that zip matches the sidecar. The sidecar is `<zip-name>.expected-sha256` beside the zip: 64 lowercase hex digits and one newline. Anything else is unusable metadata, not an expected digest. Temp files and the sidecar are not cache hits.
+   - The sidecar remembers the expected digest this tool accepted. That digest comes from `SHASUMS256.txt` in the same `cdn.npmmirror.com` version directory, or from the expected digest already used to validate the source file. It is not proof of official authenticity. The wrapper does not save a hash computed from an unverified file as the expected value.
+   - If the zip is present and the sidecar is missing or unusable, the wrapper re-reads `SHASUMS256.txt`, hashes the zip in place, and writes the sidecar only when the hash matches. A missing sidecar alone does not force a new download. A hash mismatch or an unreadable zip uses the existing download path. If the expected digest cannot be obtained, the wrapper does not accept that cache and does not download an unverified zip. When a download would be required, it stops with exit 4.
+   - The filename match in `SHASUMS256.txt` is an exact field match. A substring match is not used, because the zip name is a prefix of names such as `electron-v*-win32-x64.zip.blockmap`.
+   - On the download path, the wrapper still hashes the zip while writing a temp file beside the mirror slot. A mismatch deletes that temp and exits 4. The mirror zip is atomically replaced, and its sidecar is written only after that replace. If the sidecar cannot be written, the zip is left in place, success is not reported, and the run exits 4.
+   - Both slots are reused only when each is valid and the two expected SHA-256 values are the same. When the mirror slot is valid and the official slot is missing, not valid, or valid against a different expected SHA-256, the official slot is rebuilt from the mirror zip. The wrapper does not download that mirror zip again. The official write uses a unique temp in the official slot's directory. The bytes are written on a writable handle, that handle is flushed, the temp is hashed, and the formal file is replaced only when the hash matches. The previous formal file is not deleted first. There is no fallback copy onto the formal path. If the replace fails, including because the target is in use, the temp is removed, the previous formal file stays, and the run exits 4. The official sidecar is written only after the replace. A failed sidecar write leaves the zip in place and does not report success.
+   - When the mirror slot is not valid, it is prepared by that download path. The wrapper does not copy the official slot back onto the mirror slot. If the official slot is already valid against the same expected SHA-256, it is not overwritten.
+   - The expected hash and the ZIP still come from the same mirror when the digest is taken from that mirror's `SHASUMS256.txt`. This can catch truncation, accidental damage, and an incomplete copy. It is not an independent proof of official origin or authenticity. A mirror can replace the checksum file and the zip together.
 
 2. **A2 — Hermes PM tools**
    - The wrapper does not calculate SHA-256 itself. It delegates downloads to Hermes PM's `store.fetch_many`.
@@ -143,13 +147,17 @@ This Q&A records the confirmed policy and the gap. It does not claim that the ac
 
 ### Electron artifact cache copying
 
-**Current implementation status:** In blob `a6a79ec1c363` the copy below still happens. Whether to keep it is still an open decision. During A4 prewarm—including the default invocation with no mode parameter, an explicit `-PrewarmOnly`, or the prewarm phase of `-Apply`—if either the mirror-derived cache location or the official-URL-derived cache location is missing the Electron ZIP, the wrapper downloads the ZIP and `SHASUMS256.txt` from the same npmmirror directory. After the downloaded ZIP matches the expected SHA-256, the wrapper replaces the mirror-derived cache file with the downloaded temporary file, then copies the resulting mirror-derived cache file to the official-URL-derived cache location using `shutil.copy2`.
+**Current implementation status:** Copying the zip into the official-URL-derived cache slot still happens in blob `6e633d27592f`. Whether to keep that copy is still an open decision. This change hardens the copy that was already there. It does not remove the copy, and it does not decide that the copy is required.
 
-This means that the wrapper also downloads again and writes to the official-URL-derived cache location when only that location is missing, even if the mirror-derived cache file already exists. Conversely, when the mirror-derived location is missing but the official-URL-derived location already contains a ZIP, the download and copy can overwrite that existing official-URL-derived cache file. The copy is not followed by a separate hash check of the destination file.
+During A4 prewarm—including the default invocation with no mode parameter, an explicit `-PrewarmOnly`, or the prewarm phase of `-Apply`—the wrapper does not skip because both zip files exist. Each slot is checked on its own. Both are reused only when each is valid and the stored expected SHA-256 values are the same; each zip is still hashed. If the mirror slot is valid and the official slot's expected digest differs, the official slot is rebuilt from the mirror zip. That reuse does not need the network when the sidecars are usable and the expected digests match.
 
-**Open decision:** Whether this copying behavior should be retained or changed remains undecided. The open item concerns how to handle an existing behavior, not whether to introduce a future feature. No implementation change is established by this decision record.
+If the mirror slot is valid and the official slot is missing, not valid, or valid against a different expected SHA-256, the wrapper rebuilds the official slot from the mirror zip through a same-directory temp file, a SHA-256 check of that temp, and an atomic replace. If the mirror slot is missing or not valid, the wrapper downloads `SHASUMS256.txt` and the zip from the same npmmirror directory and writes the mirror slot with the download path above. It does not fill the mirror slot from the official slot. When the official slot is already valid against that same expected SHA-256, that download does not overwrite it. Otherwise the official slot is written by the temp, hash, and atomic replace path.
 
-**Remaining risk:** The copied artifact in the official-URL-derived cache location has only been verified against the expected hash obtained through the same mirror path. A later update that uses the official URL without the mirror configuration may reuse this cached artifact without independently establishing its official origin. This risk must be documented and included in the feedback to upstream.
+A zip that is already on disk but has no usable sidecar is hashed in place against the digest from `SHASUMS256.txt`. A match is accepted and the sidecar is written. A hash mismatch or an unreadable file follows the download path. If the expected digest cannot be obtained, the wrapper does not accept that cache and does not download an unverified zip. When a download would be required, it stops with exit 4. A pre-upgrade cache without a sidecar is not discarded for that reason alone.
+
+**Open decision:** Whether this copying behavior should be retained or changed remains undecided. The open item concerns how to handle an existing behavior, not whether to introduce a future feature. The reliability hardening does not close that decision, and it does not decide that the copy is required.
+
+**Remaining risk:** The artifact in the official-URL-derived cache location has been checked against an expected hash obtained through the same mirror path, or against a local sidecar that remembers such a digest. A later update that uses the official URL without the mirror configuration may reuse this cached artifact without independently establishing its official origin. This risk must stay in the feedback to upstream. Local SHA-256 metadata is not official-authenticity proof.
 
 This record does not change the component-by-component evaluation of verification mechanisms established in the integrity-check policy, or the authorization boundary established by the weak-network availability trade-off.
 
@@ -166,7 +174,7 @@ This record does not change the component-by-component evaluation of verificatio
 
 ## Private interface dependency checks
 
-The check in this section is locked. Blob `a6a79ec1c363` does not implement it.
+The check in this section is locked. Blob `6e633d27592f` does not implement it.
 
 The wrapper depends on private Hermes interfaces. Before executing any steps that rely on these interfaces, it must check that every module and imported name actually required by the wrapper can be imported.
 
@@ -188,7 +196,7 @@ If a required name still exists but its signature or behavior has changed, the c
 | 1 | CLI not found, managed Python not found, `-InstallRoot` is not a directory that contains the CLI, both `-PrewarmOnly` and `-Apply` were passed, the desktop did not exit after a close request, or blobs were still missing after the fetch | Stop. Do not copy the script into the install root. |
 | 2 | A segment or blob batch exhausted its retries | Stop. Desktop was not stopped. |
 | 3 | Python dependency prewarm failed | Read the `[A3]` line. A removed extra is skipped; any other uv error is a real stop. |
-| 4 | Electron zip hash missing or mismatched | Stop. The cache was not written. |
+| 4 | Electron cache preparation failed | Stop. The expected SHA-256 was missing or did not match, a cache zip could not be replaced, or local expected-SHA metadata could not be written. A failed replace leaves any previous formal cache file in place. If metadata cannot be written after the verified zip is in place, that zip is left in place and the run does not report success. |
 | 5 | Live tip moved after a valid pin | Run the same command once. If it is 5 again, stop. |
 | 6 | Local history was not found on the target branch within 30 pages (3000 commits) | Stop. Do not fetch the tip in one shot. |
 | 7 | Could not pin, or the commit list did not start at the pin | Stop. Do not fall back to one big fetch. |
@@ -251,9 +259,9 @@ The component-specific mirror paths and verification mechanisms are documented s
 
 The wrapper is a mirror path around Hermes's own `hermes update`, not a replacement updater. It does not provide its own transactional rollback or recovery guarantees for an interrupted native update.
 
-This boundary does not mean that the wrapper is read-only or that it never writes to installation-related storage. Prewarm may write Git objects to the shared object database, update the local `origin/<branch>` ref to the pinned tip after the A0 tip recheck succeeds and before A1 begins, write to the Hermes PM store, and copy an Electron artifact into the official-URL-derived cache location. If A0 exits with code 2, the ref update is not reached. These operations are distinct from checking out or replacing the Hermes working-tree code, or installing and synchronizing dependencies in the installation's virtual environment; those remain part of the native `hermes update` process.
+This boundary does not mean that the wrapper is read-only or that it never writes to installation-related storage. Prewarm may write Git objects to the shared object database, update the local `origin/<branch>` ref to the pinned tip after the A0 tip recheck succeeds and before A1 begins, write to the Hermes PM store, and copy an Electron artifact into the official-URL-derived cache location after a temp-file SHA-256 check and an atomic replace. If A0 exits with code 2, the ref update is not reached. These operations are distinct from checking out or replacing the Hermes working-tree code, or installing and synchronizing dependencies in the installation's virtual environment; those remain part of the native `hermes update` process.
 
-The fact that prewarm may copy an Electron artifact into the official-URL-derived cache location does not resolve the open decision recorded in PR #5 about whether that copying behavior should be retained or changed.
+The fact that prewarm may copy an Electron artifact into the official-URL-derived cache location does not resolve the open decision recorded in PR #5 about whether that copying behavior should be retained or changed. Checking the temp file and replacing atomically does not resolve that decision either.
 
 This clarification does not change the separately documented `tmp_*` handling policy.
 
@@ -275,7 +283,7 @@ The failure path must not run `hermes --version`, relaunch the desktop applicati
 
 **Completion wording:** `hermes update` returning exit code 0 means only that the native Hermes update command reported success; it is not an independent verification by the wrapper that the installation is healthy or internally consistent. The wrapper may retain version output as logging on the success path, but must not describe that output as verification or use it as an independent verification gate. The marker `=== apply finished ===` is reserved for an Apply flow that reaches its success-path completion after the native update command reports success. It does not mean that the wrapper has independently verified installation health or consistency.
 
-**Current implementation status:** In blob `a6a79ec1c363`, a non-zero `hermes update` exit stops the run timer, logs that the mirror attempts failed and that the run is not falling through to the upstream host, clears the injected environment variables, restarts the Gateway, and returns that original exit code through `Exit-Script` without `-Completed`. The status is `Stopped.` This path does not run `hermes --version`, relaunch the desktop, or emit `=== apply finished ===`. The Gateway restart result does not change the exit code.
+**Current implementation status:** In blob `6e633d27592f`, a non-zero `hermes update` exit stops the run timer, logs that the mirror attempts failed and that the run is not falling through to the upstream host, clears the injected environment variables, restarts the Gateway, and returns that original exit code through `Exit-Script` without `-Completed`. The status is `Stopped.` This path does not run `hermes --version`, relaunch the desktop, or emit `=== apply finished ===`. The Gateway restart result does not change the exit code.
 
 When that exit code is 0, the same variable cleanup and Gateway restart run first. Only then does the script run `hermes --version` and log the output, relaunch the desktop if `Hermes.exe` exists, emit `=== apply finished ===`, and call `Exit-Script -Completed`, which uses the `Completed.` status. The version line is still a log. It is not a verification gate.
 
@@ -362,7 +370,7 @@ The wrapper must not add a key-press wait solely because it now prints a status 
 
 ### Timer
 
-**Locked rule, not implemented:** the timer starts after the startup acknowledgement, and time spent waiting for that acknowledgement is not included. Blob `a6a79ec1c363` has no acknowledgement, so the timer does not start after one.
+**Locked rule, not implemented:** the timer starts after the startup acknowledgement, and time spent waiting for that acknowledgement is not included. Blob `6e633d27592f` has no acknowledgement, so the timer does not start after one.
 
 **What the script does today:** `Start-RunTimer` runs when planned prewarm work begins. That is after install resolution, the `PATH` edits, the log replacement, and the lock, and immediately before the prewarm Python file is written and run. It prints `In progress...`, then prints `Elapsed:` as hours, minutes, and seconds about every 15 seconds, on the console and in the run log. Time spent resolving the install is outside that interval. If the timer cannot start, the script prints `Elapsed timer could not start. The run will continue.` and continues. An exit before `Start-RunTimer` does not print `In progress...`.
 
