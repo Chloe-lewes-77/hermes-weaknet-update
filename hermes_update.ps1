@@ -487,12 +487,10 @@ if recheck != pinned:
     print(f"[A0] tip_recheck=drift pinned={pinned} live={recheck}. Stop and re-run. Not chasing main.", flush=True)
     sys.exit(5)
 print("[A0] tip_recheck=match", flush=True)
-subprocess.run(["git", "-C", str(repo), "update-ref", target_ref, pinned], check=True)
-print(f"[A0] {target_ref} -> {pinned}", flush=True)
 
 def get_missing_blobs():
     out = subprocess.check_output(
-        ["git", "-C", str(repo), "--no-lazy-fetch", "ls-tree", "-r", target_ref],
+        ["git", "-C", str(repo), "--no-lazy-fetch", "ls-tree", "-r", pinned],
         text=True, encoding="utf-8", errors="replace",
     )
     blobs = list(dict.fromkeys(
@@ -568,6 +566,28 @@ _, after = get_missing_blobs()
 print(f"[A1] Verified (--no-lazy-fetch): missing_blobs={len(after)}", flush=True)
 if len(after) != 0:
     sys.exit(1)
+
+try:
+    ref_upd = subprocess.run(
+        ["git", "-C", str(repo), "update-ref", target_ref, pinned],
+        capture_output=True,
+    )
+except OSError as exc:
+    print(
+        f"[A0] ERROR: update-ref failed for {target_ref} ({type(exc).__name__}). Stop. Not continuing.",
+        flush=True,
+    )
+    sys.exit(1)
+if ref_upd.returncode != 0:
+    err_lines = (ref_upd.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+    err = err_lines[-1] if err_lines else ""
+    detail = f" {err}" if err else ""
+    print(
+        f"[A0] ERROR: update-ref failed for {target_ref} rc={ref_upd.returncode}{detail}. Stop. Not continuing.",
+        flush=True,
+    )
+    sys.exit(1)
+print(f"[A0] {target_ref} -> {pinned}", flush=True)
 
 from pm.store import Store, current_target
 from pm.paths import store_root, facts_path
