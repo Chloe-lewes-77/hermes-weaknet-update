@@ -960,21 +960,25 @@ if (-not $Apply) {
 Log "--- Apply: stop Hermes desktop ---"
 $holders = @(Get-Process Hermes -ErrorAction SilentlyContinue)
 if ($holders.Count -gt 0) {
-    Log ("Hermes.exe count=" + $holders.Count)
     foreach ($p in $holders) {
         try { [void]$p.CloseMainWindow() } catch {}
     }
-    Start-Sleep -Seconds 3
-    $holders = @(Get-Process Hermes -ErrorAction SilentlyContinue)
-    if ($holders.Count -gt 0) {
-        Log "Hermes.exe still running after close request. Stop. Not force-killing a wider set."
-        Exit-Script 1
+    Log ("Close request sent. Hermes.exe count=" + $holders.Count)
+    # Shared cap, started only after the requests above. A request is not an exit.
+    $closeDeadline = (Get-Date).AddSeconds(10)
+    while ($true) {
+        $holders = @(Get-Process Hermes -ErrorAction SilentlyContinue)
+        if ($holders.Count -eq 0) {
+            Log "Hermes processes exited after close request. Continuing to official update."
+            break
+        }
+        $remainingSeconds = ($closeDeadline - (Get-Date)).TotalSeconds
+        if ($remainingSeconds -le 0) {
+            Log "Hermes process still running after close request. Official update was not started. Not force-killing a wider set."
+            Exit-Script 1
+        }
+        Start-Sleep -Seconds ([math]::Min(1.0, [double]$remainingSeconds))
     }
-}
-$left = @(Get-Process Hermes -ErrorAction SilentlyContinue)
-if ($left.Count -gt 0) {
-    Log "Hermes.exe still running. Stop."
-    Exit-Script 1
 }
 
 Set-Location -LiteralPath $Root
