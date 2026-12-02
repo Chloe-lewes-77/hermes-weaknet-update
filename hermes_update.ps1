@@ -508,15 +508,6 @@ def get_missing_blobs():
     ]
     return len(blobs), missing
 
-pack_dir = repo / ".git/objects/pack"
-for p in pack_dir.glob("tmp_*"):
-    try:
-        os.chmod(p, 0o666)
-        p.unlink()
-        print(f"[A1] Removed leftover temp pack: {p.name}", flush=True)
-    except OSError:
-        pass
-
 total, missing = get_missing_blobs()
 print(f"[A1] Target tree: unique_blobs={total}, missing_blobs={len(missing)}", flush=True)
 
