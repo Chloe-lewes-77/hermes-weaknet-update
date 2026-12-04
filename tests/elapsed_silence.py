@@ -2,9 +2,13 @@
 """Silence reminder for the wrapper Elapsed line.
 
 Does not run prewarm or official hermes update. Source checks always run.
-When pwsh is on PATH, timed checks run the real Start-RunTimer and Add-LogRaw.
-Those checks are not a Windows console-host test. Native Git and Hermes
-output is not redirected, and a missing pwsh is not a failed run.
+Timed checks run the real Start-RunTimer and Add-LogRaw under pwsh when it
+is on PATH, and under powershell.exe (Windows PowerShell 5.1) otherwise.
+Both hosts are started with -NoProfile -NonInteractive -File. If neither
+is on PATH, the timed checks print SKIP and the process still exits 0.
+CRLF line endings are accepted. A bare CR, which would overwrite the same
+line, is not. These checks are not a Windows console-host test. Native Git
+and Hermes output is not redirected.
 """
 
 import os
@@ -15,7 +19,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PS1 = ROOT / "hermes_update.ps1"
-PWSH = shutil.which("pwsh")
+
+
+def find_host():
+    # pwsh is PowerShell 7. powershell.exe is Windows PowerShell 5.1, which
+    # is the wrapper's real launcher and accepts the same three switches.
+    pwsh = shutil.which("pwsh")
+    if pwsh:
+        return pwsh
+    return shutil.which("powershell.exe")
+
+
+HOST = find_host()
 
 ELAPSED_TEXT = (
     "'Elapsed: {0:00}:{1:00}:{2:00}' -f "
@@ -271,6 +286,65 @@ def console_elapsed(text):
     return found
 
 
+def lossy_text(raw):
+    if not raw:
+        return ""
+    return raw.replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
+
+
+def screen_output(raw, stdout):
+    # CRLF is a newline. A CR that remains after that fold is a same-line
+    # overwrite, which is what the check is there to catch.
+    norm = raw.replace(b"\r\n", b"\n")
+    if b"\r" in norm:
+        raise AssertionError("run log contains a bare CR (line overwrite?)")
+    if "\r" in stdout.replace("\r\n", "\n"):
+        raise AssertionError("console output contains a bare CR (line overwrite?)")
+    log_text = norm.decode("utf-8-sig")
+    return log_text, stdout.replace("\r\n", "\n")
+
+
+def check_newlines():
+    # Windows PowerShell 5.1 Add-Content -Encoding UTF8: UTF-8 BOM and CRLF.
+    windows = (
+        b"\xef\xbb\xbf"
+        b"In progress...\r\n"
+        b"Elapsed: 00:00:15\r\n"
+        b"Elapsed: 00:00:30\r\n"
+    )
+    lf = b"In progress...\nElapsed: 00:00:15\nElapsed: 00:00:30\n"
+    overwrite = b"Elapsed: 00:00:15\rElapsed: 00:00:30\r\n"
+    lines = ["Elapsed: 00:00:15", "Elapsed: 00:00:30"]
+    folded = windows.replace(b"\r\n", b"")
+    # The real 5.1 log is BOM + CRLF and has no bare LF. That file still
+    # contains CR, so a check of the raw bytes would always fail.
+    if (not windows.startswith(b"\xef\xbb\xbf") or b"\r\n" not in windows
+            or b"\n" in folded or b"\r" in folded):
+        raise AssertionError("Windows fixture is not UTF-8 BOM + CRLF with no bare LF")
+    for raw, console in (
+        (windows, "In progress...\r\nElapsed: 00:00:15\r\nElapsed: 00:00:30\r\n"),
+        (lf, "In progress...\nElapsed: 00:00:15\nElapsed: 00:00:30\n"),
+    ):
+        log_text, shown = screen_output(raw, console)
+        if elapsed_lines(log_text) != lines or console_elapsed(shown) != lines:
+            raise AssertionError("Elapsed lines were not separate appends")
+    try:
+        screen_output(overwrite, "Elapsed: 00:00:15\nElapsed: 00:00:30\n")
+    except AssertionError as exc:
+        if str(exc) != "run log contains a bare CR (line overwrite?)":
+            raise
+    else:
+        raise AssertionError("bare CR overwrite was accepted")
+    try:
+        screen_output(lf, "Elapsed: 00:00:15\rElapsed: 00:00:30\r\n")
+    except AssertionError as exc:
+        if str(exc) != "console output contains a bare CR (line overwrite?)":
+            raise
+    else:
+        raise AssertionError("console bare CR overwrite was accepted")
+    print("newlines: CRLF+BOM and LF pass; a bare CR overwrite does not")
+
+
 def fail(message, stdout, stderr, log_text):
     raise AssertionError(
         message
@@ -291,13 +365,10 @@ def run_mode(script_text, mode):
     env["ELAPSED_LOG"] = str(log_path)
     env["ELAPSED_MARKER"] = str(marker_path)
     proc = subprocess.Popen(
-        [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
+        [HOST, "-NoProfile", "-NonInteractive", "-File", str(script)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         env=env,
         cwd=tmp,
     )
@@ -306,17 +377,24 @@ def run_mode(script_text, mode):
 
 def finish(proc, log_path, timeout):
     try:
-        stdout, stderr = proc.communicate(timeout=timeout)
+        stdout_b, stderr_b = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         proc.kill()
-        stdout, stderr = proc.communicate()
-        raise AssertionError("timed check exceeded %ss\n%s\n%s" % (timeout, stdout, stderr))
+        stdout_b, stderr_b = proc.communicate()
+        raise AssertionError(
+            "timed check exceeded %ss\n%s\n%s"
+            % (timeout, lossy_text(stdout_b), lossy_text(stderr_b))
+        )
+    stdout = (stdout_b or b"").decode("utf-8", errors="replace")
+    stderr = lossy_text(stderr_b)
     raw = log_path.read_bytes()
-    if b"\r" in raw:
-        raise AssertionError("run log contains CR")
-    if "\r" in stdout:
-        raise AssertionError("console output contains CR")
-    log_text = raw.decode("utf-8-sig")
+    norm = raw.replace(b"\r\n", b"\n")
+    if b"\r" in norm:
+        raise AssertionError("run log contains a bare CR (line overwrite?)")
+    if "\r" in stdout.replace("\r\n", "\n"):
+        raise AssertionError("console output contains a bare CR (line overwrite?)")
+    log_text = norm.decode("utf-8-sig")
+    stdout = stdout.replace("\r\n", "\n")
     return stdout, stderr, log_text
 
 
@@ -402,12 +480,15 @@ def load_harness(text):
 def main():
     text = PS1.read_text(encoding="utf-8")
     check_source(text)
-    if PWSH is None:
-        print("source contract passed")
-        print("timed host/runspace checks were not run: pwsh is not available")
+    check_newlines()
+    if HOST is None:
+        print(
+            "SKIP: timed host/runspace checks were not run; "
+            "pwsh and powershell.exe are not on PATH"
+        )
         return
     script_text = load_harness(text)
-    print("running active and silence timers", flush=True)
+    print("timed checks using %s" % HOST, flush=True)
     active, active_log, _active_marker = run_mode(script_text, "active")
     silence, silence_log, silence_marker = run_mode(script_text, "silence")
     try:
