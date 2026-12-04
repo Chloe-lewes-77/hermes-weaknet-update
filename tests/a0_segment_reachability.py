@@ -310,7 +310,12 @@ def assert_fetch_shape(lines):
             raise AssertionError(f"unexpected refspec {spec}")
     for cfg in configs:
         parts = [part for part in cfg.split(",") if part]
-        if parts != ["gc.auto=0", "maintenance.auto=false"]:
+        if parts != [
+            "gc.auto=0",
+            "maintenance.auto=false",
+            "http.lowSpeedLimit=1",
+            "http.lowSpeedTime=120",
+        ]:
             raise AssertionError(f"fetch -c changed: {cfg}")
     fetches = [line for line in lines if line.startswith("CMD ") and " fetch " in f" {line} "]
     if len(fetches) != len(urls):
@@ -318,7 +323,7 @@ def assert_fetch_shape(lines):
     for line in fetches:
         if "--no-tags" not in line or "--no-write-fetch-head" not in line:
             raise AssertionError(line)
-        if "--filter" in line or "partialclonefilter" in line or "http.lowSpeed" in line:
+        if "--filter" in line or "partialclonefilter" in line:
             raise AssertionError(line)
         if ":HEAD" in line or ":refs/heads/" in line or ":refs/remotes/" in line:
             raise AssertionError(line)
@@ -354,10 +359,14 @@ def check_source():
         raise AssertionError("fetch_sha does not fetch into the checkpoint ref")
     if '"fetch", url, sha,' in body or '"fetch", url, sha]' in src:
         raise AssertionError("fetch_sha still fetches a bare SHA")
-    if "timeout=120" not in body or "failures < 4" not in body:
-        raise AssertionError("fetch_sha timeout or retry cap changed")
-    if "http.lowSpeed" in text or "lowSpeed" in text:
-        raise AssertionError("low-speed settings are outside this change")
+    if "failures < 4" not in body:
+        raise AssertionError("fetch_sha retry cap changed")
+    if "backstop_s = 600" not in body:
+        raise AssertionError("fetch_sha backstop is not 600s")
+    if "http.lowSpeedLimit=1" not in body or "http.lowSpeedTime=120" not in body:
+        raise AssertionError("fetch_sha low-speed pair is not 1 byte/s for 120s")
+    if "timeout=120" in body:
+        raise AssertionError("fetch_sha still uses a subprocess timeout of 120s")
     if "[int]$Segment = 20" not in text:
         raise AssertionError("default Segment changed")
     if src.count('"update-ref"') != 1:
