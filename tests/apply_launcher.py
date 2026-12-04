@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Static contract for the Windows Apply launcher and the mode default.
 
-Does not run prewarm or official hermes update. Checks that hermes_apply.bat
-only selects the existing -Apply path, that hermes_update.bat and
-hermes_update.ps1 are unchanged, and that the English and Chinese docs state
-the no-switch default.
+Does not run prewarm or official hermes update. It is not a cmd.exe
+behavior test. hermes_apply.bat only selects the existing -Apply path.
+hermes_update.bat is unchanged from main. hermes_update.ps1 is checked for
+the mode contract; a comment edit may change its blob. The English and
+Chinese docs state the no-switch default and cite that blob as current.
 
 .gitattributes pins text files to LF on checkout, including itself.
-read_text() and unchanged() still compare the working tree with the stored LF bytes.
+read_text() still compares the working tree with the stored LF bytes.
 """
 
 import subprocess
@@ -126,13 +127,35 @@ def require_commands(name, text):
             raise AssertionError("%s is missing command line: %s" % (name, line))
 
 
-def unchanged(path):
+def matches_main(path):
+    base = subprocess.check_output(
+        ["git", "merge-base", "HEAD", "origin/main"],
+        cwd=str(ROOT),
+        text=True,
+    ).strip()
     current = path.read_bytes()
     committed = subprocess.check_output(
-        ["git", "show", "HEAD:%s" % path.name], cwd=str(ROOT)
+        ["git", "show", "%s:%s" % (base, path.name)], cwd=str(ROOT)
     )
     if current != committed:
-        raise AssertionError("%s no longer matches HEAD" % path.name)
+        raise AssertionError("%s differs from main" % path.name)
+
+
+def check_pause_comments(text):
+    if "only for hermes_update.bat" in text or "The batch launcher passes" in text:
+        raise AssertionError("PauseOnExit comment still names one launcher")
+    header, rest = text.split("param(", 1)
+    later = rest.split("$ErrorActionPreference", 1)[1].split("$script:CallerExitPrompt", 1)[0]
+    for chunk in (header, later):
+        if "hermes_update.bat" not in chunk or "hermes_apply.bat" not in chunk:
+            raise AssertionError("PauseOnExit comment does not name both launchers")
+
+
+def require_current_blob(name, text, blob):
+    if blob not in text:
+        raise AssertionError("%s does not cite the current hermes_update.ps1 blob" % name)
+    if "448d410f40db" in text:
+        raise AssertionError("%s still cites 448d410f40db as a script blob" % name)
 
 
 def check_update_bat(text):
@@ -236,9 +259,12 @@ def main():
     if (ROOT / "hermes_apply.ps1").exists():
         raise AssertionError("hermes_apply.ps1 duplicates the wrapper")
     check_line_ending_pin()
-    unchanged(PS1)
-    unchanged(UPDATE_BAT)
+    matches_main(UPDATE_BAT)
     ps1 = read_text(PS1, ascii_only=True)
+    check_pause_comments(ps1)
+    blob = subprocess.check_output(
+        ["git", "hash-object", str(PS1)], cwd=str(ROOT), text=True
+    ).strip()
     update_bat = read_text(UPDATE_BAT, ascii_only=True)
     apply_bat = read_text(APPLY_BAT, ascii_only=True)
     readme = read_text(ROOT / "README.md")
@@ -252,6 +278,13 @@ def main():
     require_phrases("Q&A.md", qa, EN_BOTH + EN_QA)
     require_phrases("README.zh-CN.md", readme_zh, ZH_BOTH)
     require_phrases("Q&A.zh-CN.md", qa_zh, ZH_BOTH + ZH_QA)
+    for name, text in (
+        ("README.md", readme),
+        ("Q&A.md", qa),
+        ("README.zh-CN.md", readme_zh),
+        ("Q&A.zh-CN.md", qa_zh),
+    ):
+        require_current_blob(name, text, blob)
     require_commands("README.md", readme)
     require_commands("README.zh-CN.md", readme_zh)
     print("apply launcher contract passed")
