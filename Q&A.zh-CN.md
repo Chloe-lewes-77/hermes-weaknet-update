@@ -306,7 +306,9 @@ A0 的 `fetch_sha` 每次向一个镜像请求一个分段 SHA。Git 的 fetch �
 
 这次分段 fetch 保留现有的单次命令设置 `gc.auto=0` 和 `maintenance.auto=false`，以及 `--no-tags` 和 `--no-write-fetch-head`：
 
-`git fetch <mirror-url> <sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`
+`git fetch <mirror-url> +<sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`
+
+`+` 是对 checkpoint ref 的强制更新，因此留下的 checkpoint 不能导致 non-fast-forward 拒绝。
 
 checkpoint ref 仅在该 fetch 成功时移动。如果 fetch 失败，ref 留在上一个成功的 SHA。如果还没有成功的分段 fetch，ref 保持原样，包括本来就不存在的情况。tip 复核发生漂移（退出码 5）时，预热仍然不更新 `refs/remotes/origin/<branch>`。checkpoint 可以留在上一个成功的 SHA。这一步不为该 ref 另做清理。
 

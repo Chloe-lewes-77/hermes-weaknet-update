@@ -3,7 +3,8 @@
 
 Runs the embedded prewarm Python from hermes_update.ps1 against a local git
 repository. The stand-in git performs a real fetch into refs/prewarm/checkpoint
-on success, and a refused fetch on the forced-failure SHA. This is not a
+on success, and a refused fetch on the forced-failure SHA. The accepted
+refspec is the force form +<sha>:refs/prewarm/checkpoint. This is not a
 Windows test, and it does not measure pack size or transfer time.
 """
 
@@ -126,13 +127,13 @@ if cmd == "fetch":
     log_line("REFSPEC " + refspec)
     log_line("CONFIG " + ",".join(configs(argv)))
     if (
-        ":" not in refspec
-        or refspec.startswith("+")
+        not refspec.startswith("+")
+        or ":" not in refspec
         or not refspec.endswith(":refs/prewarm/checkpoint")
     ):
-        sys.stderr.write("refspec is not sha:refs/prewarm/checkpoint\n")
+        sys.stderr.write("refspec is not +sha:refs/prewarm/checkpoint\n")
         raise SystemExit(97)
-    sha = refspec.split(":", 1)[0]
+    sha = refspec[1:].split(":", 1)[0]
     fail = os.environ.get("FAIL_SHA", "")
     if fail and sha == fail:
         r = subprocess.run(
@@ -305,8 +306,10 @@ def assert_fetch_shape(lines):
         if url not in MIRRORS:
             raise AssertionError(f"fetch did not use a raw mirror URL: {url}")
     for spec in specs:
-        sha, sep, dest = spec.partition(":")
-        if sep != ":" or len(sha) != 40 or dest != CHECKPOINT or spec.startswith("+"):
+        if not spec.startswith("+"):
+            raise AssertionError(f"unexpected refspec {spec}")
+        sha, sep, dest = spec[1:].partition(":")
+        if sep != ":" or len(sha) != 40 or dest != CHECKPOINT:
             raise AssertionError(f"unexpected refspec {spec}")
     for cfg in configs:
         parts = [part for part in cfg.split(",") if part]
@@ -355,8 +358,10 @@ def check_source():
     if src.count('checkpoint_ref = "refs/prewarm/checkpoint"') != 1:
         raise AssertionError("checkpoint ref is not assigned once as refs/prewarm/checkpoint")
     body = src[src.index("def fetch_sha"):src.index("\npinned = pin_via_ls_remote()")]
-    if 'f"{sha}:{checkpoint_ref}"' not in body:
+    if 'f"+{sha}:{checkpoint_ref}"' not in body:
         raise AssertionError("fetch_sha does not fetch into the checkpoint ref")
+    if 'f"{sha}:{checkpoint_ref}"' in body:
+        raise AssertionError("fetch_sha still uses the non-force checkpoint refspec")
     if '"fetch", url, sha,' in body or '"fetch", url, sha]' in src:
         raise AssertionError("fetch_sha still fetches a bare SHA")
     if "failures < 4" not in body:
@@ -376,11 +381,15 @@ def check_source():
         raise AssertionError("update-ref targets the checkpoint ref")
     if "if len(after) != 0:" not in src or src.index("if len(after) != 0:") > upd:
         raise AssertionError("origin update-ref is not after missing_blobs=0")
+    force_refspec = "+<sha>:refs/prewarm/checkpoint"
+    stale_refspec = "<sha>:refs/prewarm/checkpoint"
     for name in ("Q&A.md", "Q&A.zh-CN.md", "README.md", "README.zh-CN.md"):
         doc = (ROOT / name).read_text(encoding="utf-8")
-        if "refs/prewarm/checkpoint" not in doc or "<sha>:refs/prewarm/checkpoint" not in doc:
+        if "refs/prewarm/checkpoint" not in doc or force_refspec not in doc:
             raise AssertionError(f"{name} does not document the checkpoint refspec")
-    print("source: segment fetch refspec is sha:refs/prewarm/checkpoint")
+        if stale_refspec in doc.replace(force_refspec, ""):
+            raise AssertionError(f"{name} still documents the non-force checkpoint refspec")
+    print("source: segment fetch refspec is +<sha>:refs/prewarm/checkpoint")
 
 
 def check_success_moves_checkpoint_before_origin():
