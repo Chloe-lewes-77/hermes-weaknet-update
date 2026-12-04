@@ -62,19 +62,19 @@ Both fetch paths set `gc.auto=0` and `maintenance.auto=false`. Those settings di
 
 The filename, age, and size of a `tmp_*` file do not establish which process created it, whether that process has finished, or whether the file is still in use. The wrapper's own instance lock does not lock out unrelated Git processes.
 
-**Confirmed handling principle:** this wrapper does not take responsibility for deciding the ownership or lifecycle of unknown temporary pack files. It must not proactively delete, move, or otherwise take over `tmp_*` files whose ownership and lifecycle it cannot establish. A failed or interrupted prewarm remains a failed prewarm; do not try to make it green by cleaning up files in the shared Git object database. This is the locked rule. The current script, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`, follows it for this gap: the A1 loop that deleted `tmp_*` files is no longer in the script. Startup acknowledgement and the `tmp_*` baseline and final comparison remain locked and unimplemented, as recorded under Current implementation status.
+**Confirmed handling principle:** this wrapper does not take responsibility for deciding the ownership or lifecycle of unknown temporary pack files. It must not proactively delete, move, or otherwise take over `tmp_*` files whose ownership and lifecycle it cannot establish. A failed or interrupted prewarm remains a failed prewarm; do not try to make it green by cleaning up files in the shared Git object database. This is the locked rule. The current script, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`, follows it for this gap: the A1 loop that deleted `tmp_*` files is no longer in the script. Startup acknowledgement and the `tmp_*` baseline and final comparison remain locked and unimplemented, as recorded under Current implementation status.
 
 This is a scope boundary, not a claim that temporary pack files are always harmless or that Git will always clean them up. The wrapper is a weak-network prewarm tool, not a Git object-database repair or garbage-collection manager.
 
 ### Startup acknowledgement for process PATH changes
 
-This section is a locked rule. The current `hermes_update.ps1`, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`, does not implement it. The order the script uses today is under Current implementation status.
+This section is a locked rule. The current `hermes_update.ps1`, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`, does not implement it. The order the script uses today is under Current implementation status.
 
 Before making the changes listed below, the script must obtain the user's active acknowledgement for the current run. The acknowledgement applies to double-click launch, direct PowerShell invocation, the default invocation, `-PrewarmOnly`, and `-Apply`.
 
 The script may first resolve the installation root, read `facts.json`, and determine which bundled Git and Python directories would be used. If the required bundled Python cannot be found, the script must exit before modifying PATH. The acknowledgement must then occur before the script modifies the current process PATH, acquires its execution lock, overwrites the log, or begins prewarm work.
 
-The acknowledgement text must describe the required behavior for the Git and Python found on that run. The missing-Python order below is not what the current script, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`, does:
+The acknowledgement text must describe the required behavior for the Git and Python found on that run. The missing-Python order below is not what the current script, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`, does:
 
 - If Hermes-bundled `git.exe` is found, the script prepends the `cmd` directory containing that executable to the current process's `PATH`. If it is not found, Git commands continue to resolve using the existing process `PATH`.
 - If Hermes-bundled Python is found, its directory is prepended to the current process's `PATH`. The required behavior, when it is not found, is to exit before modifying `PATH`.
@@ -105,7 +105,7 @@ These are observations of the difference between two snapshots, not claims about
 
 ### Current implementation status
 
-The current script, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`, does not implement the startup acknowledgement, the prewarm `tmp_*` baseline, or the final comparison and report. The BAT's any-key continuation is not that acknowledgement. Those rules stay locked. They are not a description of what the script already does.
+The current script, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`, does not implement the startup acknowledgement, the prewarm `tmp_*` baseline, or the final comparison and report. The BAT's any-key continuation is not that acknowledgement. Those rules stay locked. They are not a description of what the script already does.
 
 What the current script does, in order:
 
@@ -157,7 +157,7 @@ This Q&A records the confirmed policy and the remaining gap. It does not claim t
 
 ### Electron artifact cache copying
 
-**Current implementation status:** Copying the zip into the official-URL-derived cache slot still happens in the current script, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`. Whether to keep that copy is still an open decision. This change hardens the copy that was already there. It does not remove the copy, and it does not decide that the copy is required.
+**Current implementation status:** Copying the zip into the official-URL-derived cache slot still happens in the current script, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`. Whether to keep that copy is still an open decision. This change hardens the copy that was already there. It does not remove the copy, and it does not decide that the copy is required.
 
 During A4 prewarm—including the default invocation with no mode parameter, an explicit `-PrewarmOnly`, or the prewarm phase of `-Apply`—the wrapper does not skip because both zip files exist. Each slot is checked on its own. Both are reused only when each is valid and the stored expected SHA-256 values are the same; each zip is still hashed. If the mirror slot is valid and the official slot's expected digest differs, the official slot is rebuilt from the mirror zip. That reuse does not need the network when the sidecars are usable and the expected digests match.
 
@@ -184,7 +184,7 @@ This record does not change the component-by-component evaluation of verificatio
 
 ## Private interface dependency checks
 
-The check in this section is locked. The current script, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`, does not implement it.
+The check in this section is locked. The current script, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`, does not implement it.
 
 The wrapper depends on private Hermes interfaces. Before executing any steps that rely on these interfaces, it must check that every module and imported name actually required by the wrapper can be imported.
 
@@ -247,7 +247,7 @@ Using the same branch name for prewarm and Apply ensures consistency of the bran
 
 The script does not warn when the tip `hermes update` resolves differs from the prewarm SHA. There is no `-PinnedSHA` parameter.
 
-Prewarm pin and commit-list resolution are separate from the Apply mirror loop. `git ls-remote` and `git fetch` use only the two git mirrors. When `ls-remote` does not return a SHA, the pin and the recheck call `api_json`. The commit list uses `api_json` too. `api_json` walks its mirrored API bases and then `https://api.github.com/`, and it stops at the first response it can parse. That call reads commit metadata. It does not download git objects, and it is not a third Apply attempt. If every Apply mirror fails, Apply stops and does not fall through to the upstream host.
+Prewarm pin and commit-list resolution are separate from the Apply mirror loop. `git ls-remote` and `git fetch` use only the two git mirrors. On Windows, the 25s `ls-remote` timeout ends that command's process tree. If that process tree is still alive, prewarm stops instead of treating the attempt as this timeout. That timeout is not a bound on the rest of prewarm. When `ls-remote` does not return a SHA, the pin and the recheck call `api_json`. The commit list uses `api_json` too. `api_json` walks its mirrored API bases and then `https://api.github.com/`, and it stops at the first response it can parse. That call reads commit metadata. It does not download git objects, and it is not a third Apply attempt. If every Apply mirror fails, Apply stops and does not fall through to the upstream host.
 
 ## Weak-network availability and source-authenticity trade-off
 
@@ -293,7 +293,7 @@ The failure path must not run `hermes --version`, relaunch the desktop applicati
 
 **Completion wording:** `hermes update` returning exit code 0 means only that the native Hermes update command reported success; it is not an independent verification by the wrapper that the installation is healthy or internally consistent. The wrapper may retain version output as logging on the success path, but must not describe that output as verification or use it as an independent verification gate. The marker `=== apply finished ===` is reserved for an Apply flow that reaches its success-path completion after the native update command reports success. It does not mean that the wrapper has independently verified installation health or consistency.
 
-**Current implementation status:** In the current script, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`, a non-zero `hermes update` exit stops the run timer, logs that the mirror attempts failed and that the run is not falling through to the upstream host, clears the injected environment variables, restarts the Gateway, and returns that original exit code through `Exit-Script` without `-Completed`. The status is `Stopped.` This path does not run `hermes --version`, relaunch the desktop, or emit `=== apply finished ===`. The Gateway restart result does not change the exit code.
+**Current implementation status:** In the current script, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`, a non-zero `hermes update` exit stops the run timer, logs that the mirror attempts failed and that the run is not falling through to the upstream host, clears the injected environment variables, restarts the Gateway, and returns that original exit code through `Exit-Script` without `-Completed`. The status is `Stopped.` This path does not run `hermes --version`, relaunch the desktop, or emit `=== apply finished ===`. The Gateway restart result does not change the exit code.
 
 When that exit code is 0, the same variable cleanup and Gateway restart run first. Only then does the script run `hermes --version` and log the output, relaunch the desktop if `Hermes.exe` exists, emit `=== apply finished ===`, and call `Exit-Script -Completed`, which uses the `Completed.` status. The version line is still a log. It is not a verification gate.
 
@@ -334,7 +334,7 @@ Before Apply, the wrapper uses `Get-Process Hermes` to identify running Hermes d
 
 Consequently, the check does not establish that a matching process belongs to the installation being updated. A same-named Hermes process from another installation may also be detected and receive the close-window request. The wrapper must not describe this check as identifying only the current installation's desktop process.
 
-**Current implementation status:** In the current script, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`, after prewarm succeeds and only when `-Apply` is set, the wrapper sends `CloseMainWindow()` to each process from the initial `Get-Process Hermes` snapshot. A sent close request is not a successful close. After those requests, one shared 10-second cap starts. It is not 10 seconds per process. The wrapper then polls with a fresh `Get-Process Hermes`, about every 1 second, and the first poll does not sleep. If no `Hermes` process remains, the script continues to the official update without waiting out the rest of the cap. If any `Hermes` process remains when the cap is reached, the script stops with `Exit-Script 1` and status `Stopped.` before `Set-Location` and before `hermes update`. That stop means the official update was not started, and this path has not checked out the worktree. The 10-second cap is not a claim that the desktop always exits in that time. It does not solve a process that stays running with no window to close, including one left alive from the tray. A same-named process that appears during the poll did not receive a close request, and if it is still present it still blocks the official update. Matching remains by process name, so a same-named process from another installation may also be detected and receive the close-window request.
+**Current implementation status:** In the current script, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`, after prewarm succeeds and only when `-Apply` is set, the wrapper sends `CloseMainWindow()` to each process from the initial `Get-Process Hermes` snapshot. A sent close request is not a successful close. After those requests, one shared 10-second cap starts. It is not 10 seconds per process. The wrapper then polls with a fresh `Get-Process Hermes`, about every 1 second, and the first poll does not sleep. If no `Hermes` process remains, the script continues to the official update without waiting out the rest of the cap. If any `Hermes` process remains when the cap is reached, the script stops with `Exit-Script 1` and status `Stopped.` before `Set-Location` and before `hermes update`. That stop means the official update was not started, and this path has not checked out the worktree. The 10-second cap is not a claim that the desktop always exits in that time. It does not solve a process that stays running with no window to close, including one left alive from the tray. A same-named process that appears during the poll did not receive a close request, and if it is still present it still blocks the official update. Matching remains by process name, so a same-named process from another installation may also be detected and receive the close-window request.
 
 ### Instance lock: known limitation
 
@@ -400,7 +400,7 @@ The wrapper must not add a key-press wait solely because it now prints a status 
 
 ### Timer
 
-**Locked rule, not implemented:** the timer starts after the startup acknowledgement, and time spent waiting for that acknowledgement is not included. The current script, blob `7a8ea8810ed46baedf502a3e9d516661ee37badc`, has no acknowledgement, so the timer does not start after one.
+**Locked rule, not implemented:** the timer starts after the startup acknowledgement, and time spent waiting for that acknowledgement is not included. The current script, blob `ecf566dc54c275edc0c8f2395711666c7617a57b`, has no acknowledgement, so the timer does not start after one.
 
 **What the script does today:** `Start-RunTimer` runs when planned prewarm work begins. That is after install resolution, the `PATH` edits, the log replacement, and the lock, and immediately before the prewarm Python file is written and run. It prints `In progress...`, then prints `Elapsed:` as hours, minutes, and seconds about every 15 seconds, on the console and in the run log. Time spent resolving the install is outside that interval. If the timer cannot start, the script prints `Elapsed timer could not start. The run will continue.` and continues. An exit before `Start-RunTimer` does not print `In progress...`.
 
