@@ -424,8 +424,8 @@ def list_missing(tip):
     return checkpoints
 
 def fetch_sha(sha):
-    # Stall detection is git's, on this fetch only: 1 byte/s for 60s, so any
-    # real progress keeps the transfer alive. 1800s is only a backstop for a
+    # Stall detection is git's, on this fetch only: 1 byte/s for 120s, so any
+    # real progress keeps the transfer alive. 600s is only a backstop for a
     # transfer that never ends. It is not the stall detector.
     failures = 0
     idx = 0
@@ -435,7 +435,7 @@ def fetch_sha(sha):
     # streak, clears it. rc != 0 (including git's own low-speed abort) is not
     # a backstop timeout.
     consecutive_timeouts = 0
-    backstop_s = 1800
+    backstop_s = 600
 
     def _run_fetch(cmd, timeout_s, env):
         import os
@@ -1153,7 +1153,7 @@ def fetch_sha(sha):
             "-c", "gc.auto=0",
             "-c", "maintenance.auto=false",
             "-c", "http.lowSpeedLimit=1",
-            "-c", "http.lowSpeedTime=60",
+            "-c", "http.lowSpeedTime=120",
             "fetch", url, sha, "--no-tags", "--no-write-fetch-head",
         ]
         try:

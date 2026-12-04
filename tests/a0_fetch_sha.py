@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Linux checks for the A0 fetch_sha backstop, mirror policy, and tree kill.
 
-These run the embedded prewarm Python from hermes_update.ps1. They are not a
-Windows test of job objects or taskkill. The Windows path is compiled with the
-rest of fetch_sha and left unexecuted here.
+These run the embedded prewarm Python from hermes_update.ps1.
+
+Not covered: the Windows job-object path. These checks compile it and check
+that the fetch is created suspended, assigned to the job, and only then
+resumed, and that a timeout calls TerminateJobObject with taskkill /T as the
+fallback. They do not create a job, do not run taskkill, and do not show that
+a descendant such as git rev-list is killed. That failure mode is Windows-only
+and is not executed here.
 """
 
 import ast
@@ -187,13 +192,15 @@ def check_source():
     src = prewarm_text()
     compile(src, "hermes_update_prewarm.py", "exec")
     fetch = extract_function(src, "fetch_sha")
-    if "http.lowSpeedLimit=1" not in fetch or "http.lowSpeedTime=60" not in fetch:
-        raise AssertionError("fetch_sha does not set the 1 byte/s and 60s low-speed pair")
+    if "http.lowSpeedLimit=1" not in fetch or "http.lowSpeedTime=120" not in fetch:
+        raise AssertionError("fetch_sha does not set the 1 byte/s and 120s low-speed pair")
+    if "http.lowSpeedTime=60" in fetch or "backstop_s = 1800" in fetch:
+        raise AssertionError("stale 60s stall window or 1800s backstop is still in fetch_sha")
     if src.count("http.lowSpeedLimit") != 1 or src.count("http.lowSpeedTime") != 1:
         raise AssertionError("low-speed config is not limited to one fetch_sha site")
-    if "backstop_s = 1800" not in fetch:
-        raise AssertionError("fetch_sha backstop is not 1800s")
-    if "timeout=120" in src or "timeout=1800" in fetch:
+    if "backstop_s = 600" not in fetch:
+        raise AssertionError("fetch_sha backstop is not 600s")
+    if "timeout=120" in src or "timeout=1800" in fetch or "timeout=600" in fetch:
         raise AssertionError("fetch_sha still uses a subprocess timeout cap")
     if "_run_fetch(cmd, backstop_s, fetch_env)" not in fetch:
         raise AssertionError("backstop is not applied through the tree-aware wait")
@@ -201,6 +208,11 @@ def check_source():
         raise AssertionError("shared four-failure cap changed")
     if "start_new_session=True" not in fetch or "os.killpg" not in fetch:
         raise AssertionError("POSIX process-group kill is missing")
+    created = fetch.index("CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT")
+    assigned = fetch.index('AssignProcessToJobObject(state["job"], state["process"])')
+    resumed = fetch.index('ResumeThread(state["thread"])')
+    if not (created < assigned < resumed):
+        raise AssertionError("job is not assigned before the suspended fetch is resumed")
     for needle in (
         "CREATE_SUSPENDED",
         "AssignProcessToJobObject",
@@ -222,7 +234,8 @@ def check_source():
         raise AssertionError("update-ref invocation changed")
     if "tmp_" in fetch or "objects/pack" in fetch:
         raise AssertionError("fetch_sha gained pack cleanup")
-    print("source: low-speed pair, 1800s backstop, and tree kill are inside fetch_sha only")
+    print("source: 1 byte/s for 120s, 600s backstop, and tree kill are inside fetch_sha only")
+    print("Windows job-object path: source order only; not executed")
 
 
 class Clock:
@@ -245,8 +258,8 @@ class Clock:
 def run_fetch_sha(actions, backstop_s):
     src = prewarm_text()
     fetch = extract_function(src, "fetch_sha")
-    replaced = fetch.replace("backstop_s = 1800", "backstop_s = %s" % backstop_s, 1)
-    if "backstop_s = 1800" in replaced:
+    replaced = fetch.replace("backstop_s = 600", "backstop_s = %s" % backstop_s, 1)
+    if "backstop_s = 600" in replaced:
         raise AssertionError("test rewrite missed the backstop assignment")
     with tempfile.TemporaryDirectory(prefix="a0-fetch-") as tmp:
         root = Path(tmp)
@@ -364,7 +377,7 @@ def check_hard_failures_switch_immediately():
         raise AssertionError("rc != 0 did not switch on every attempt: %s" % urls)
     if ran["log"].count("ACTION ") != 4:
         raise AssertionError("expected 4 fetches, log was:\n%s" % ran["log"])
-    if "http.lowSpeedLimit=1" not in ran["log"] or "http.lowSpeedTime=60" not in ran["log"]:
+    if "http.lowSpeedLimit=1" not in ran["log"] or "http.lowSpeedTime=120" not in ran["log"]:
         raise AssertionError("low-speed -c flags were not on the fetch argv:\n%s" % ran["log"])
     if "PROMPT 0" not in ran["log"]:
         raise AssertionError("fetch env was not passed through")
