@@ -194,6 +194,8 @@ def check_source():
     fetch = extract_function(src, "fetch_sha")
     if "http.lowSpeedLimit=1" not in fetch or "http.lowSpeedTime=120" not in fetch:
         raise AssertionError("fetch_sha does not set the 1 byte/s and 120s low-speed pair")
+    if 'f"{sha}:{checkpoint_ref}"' not in fetch:
+        raise AssertionError("fetch_sha does not fetch into refs/prewarm/checkpoint")
     if "http.lowSpeedTime=60" in fetch or "backstop_s = 1800" in fetch:
         raise AssertionError("stale 60s stall window or 1800s backstop is still in fetch_sha")
     if src.count("http.lowSpeedLimit") != 1 or src.count("http.lowSpeedTime") != 1:
@@ -295,6 +297,7 @@ def run_fetch_sha(actions, backstop_s):
             "have": lambda sha: have_path.is_file(),
             "time": Clock(stall_dir, notes),
             "subprocess": subprocess,
+            "checkpoint_ref": "refs/prewarm/checkpoint",
         }
         exec(compile(replaced, "fetch_sha_test.py", "exec"), ns)
         buf = io.StringIO()
@@ -379,6 +382,8 @@ def check_hard_failures_switch_immediately():
         raise AssertionError("expected 4 fetches, log was:\n%s" % ran["log"])
     if "http.lowSpeedLimit=1" not in ran["log"] or "http.lowSpeedTime=120" not in ran["log"]:
         raise AssertionError("low-speed -c flags were not on the fetch argv:\n%s" % ran["log"])
+    if ("%s:refs/prewarm/checkpoint" % SHA) not in ran["log"]:
+        raise AssertionError("fetch did not use the checkpoint refspec:\n%s" % ran["log"])
     if "PROMPT 0" not in ran["log"]:
         raise AssertionError("fetch env was not passed through")
     if "retrying same mirror" in ran["out"] or "switching mirror" in ran["out"]:
