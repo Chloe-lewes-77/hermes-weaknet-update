@@ -6,8 +6,8 @@ only selects the existing -Apply path, that hermes_update.bat and
 hermes_update.ps1 are unchanged, and that the English and Chinese docs state
 the no-switch default.
 
-.gitattributes pins *.ps1, *.bat, and *.md to LF on checkout. read_text()
-and unchanged() still compare the working tree with the stored LF bytes.
+.gitattributes pins text files to LF on checkout, including itself.
+read_text() and unchanged() still compare the working tree with the stored LF bytes.
 """
 
 import subprocess
@@ -218,11 +218,7 @@ def check_ps1(text):
         raise AssertionError("no-switch stop is no longer the single -Apply gate")
 
 
-LINE_ENDING_PIN = (
-    "*.ps1 text eol=lf",
-    "*.bat text eol=lf",
-    "*.md text eol=lf",
-)
+LINE_ENDING_PIN = "* text=auto eol=lf"
 
 
 def check_line_ending_pin():
@@ -232,9 +228,8 @@ def check_line_ending_pin():
         for line in text.splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
-    for rule in LINE_ENDING_PIN:
-        if rule not in lines:
-            raise AssertionError(".gitattributes is missing: %s" % rule)
+    if lines != [LINE_ENDING_PIN]:
+        raise AssertionError(".gitattributes must pin every text file with: %s" % LINE_ENDING_PIN)
 
 
 def main():
