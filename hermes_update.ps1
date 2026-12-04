@@ -1,8 +1,9 @@
 # Hermes weak-net prewarm / optional update wrapper.
 # Default and -PrewarmOnly only prepare objects and caches. They do not stop Hermes.
 # -Apply is the opt-in update. Do not pass it unless that step has been authorized.
-# -PauseOnExit is only for hermes_update.bat. That launcher already waits for a key
-# before the window closes, and it prints the Completed/Stopped line itself.
+# -PauseOnExit is for hermes_update.bat and hermes_apply.bat. Each launcher
+# already waits for a key before the window closes, and it prints the
+# Completed/Stopped line itself.
 # Log: <install>\hermes-weaknet-update.log
 # Install root is the directory that contains bin\hermes.exe.
 # A Hermes session sets HERMES_HOME to the profile directory; that is not the install root.
@@ -19,8 +20,9 @@ param(
 
 $ErrorActionPreference = 'Continue'
 
-# Direct runs print Completed or Stopped and exit. The batch launcher passes
-# -PauseOnExit and prints that word on the same line as its existing exit prompt.
+# Direct runs print Completed or Stopped and exit. hermes_update.bat and
+# hermes_apply.bat pass -PauseOnExit. Each prints that word on the same line
+# as its existing exit prompt.
 $script:CallerExitPrompt = [bool]$PauseOnExit
 $script:LockHeld = $false
 $script:LogReady = $false

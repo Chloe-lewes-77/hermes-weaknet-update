@@ -1,0 +1,2 @@
+# Checkout stays LF when core.autocrlf is true. The stored blobs are already LF.
+* text=auto eol=lf
