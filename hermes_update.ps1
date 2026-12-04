@@ -316,6 +316,7 @@ segment = int(sys.argv[4])
 sys.path.insert(0, str(repo))
 
 target_ref = f"refs/remotes/origin/{branch}"
+checkpoint_ref = "refs/prewarm/checkpoint"
 mirrors = [
     "https://gh-proxy.com/https://github.com/NousResearch/hermes-agent.git",
     "https://ghproxy.net/https://github.com/NousResearch/hermes-agent.git",
@@ -432,7 +433,7 @@ def fetch_sha(sha):
         try:
             r = subprocess.run(
                 ["git", "-C", str(repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
-                 "fetch", url, sha, "--no-tags", "--no-write-fetch-head"],
+                 "fetch", url, f"{sha}:{checkpoint_ref}", "--no-tags", "--no-write-fetch-head"],
                 capture_output=True, timeout=120, env=fetch_env,
             )
         except subprocess.TimeoutExpired:
