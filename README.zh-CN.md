@@ -21,7 +21,7 @@
 
 预热会写入对象存储和缓存。每次 A0 分段 fetch 都使用原始镜像 URL，形式为 `git fetch <mirror-url> +<sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`，并保留现有的单次命令设置 `gc.auto=0` 和 `maintenance.auto=false`。它不使用名为 `origin` 的 remote，也不更新 `HEAD`。`+` 是对 checkpoint ref 的强制更新，因此留下的 checkpoint 不能导致 non-fast-forward 拒绝。checkpoint ref 仅在该 fetch 成功时移动。fetch 失败时，它留在上一个成功的 SHA。后续分段应当收到从该 checkpoint ref 以及其他本地 ref 尚不可达的对象。这是让已获取的 SHA 可被 ref 到达之后的预期效果；它不是已测量的 pack 大小、传输量或耗时。A0 tip 复核匹配后，A1 会针对这个已固定的 SHA 清点并补齐 blob。只有在 A1 的最终检查报告 `missing_blobs=0` 之后，才会把本地 `origin/<branch>` ref 更新到该 SHA。如果 A0 以退出码 2 退出，A1 失败，或者 tip 复核以退出码 5 退出，则不会执行这次 origin 更新。checkpoint 可能仍停在上一个成功的分段 SHA。如果 `update-ref` 失败，预热会打印错误，以非零状态退出，不会运行 A2、A3 或 A4，也不会报告预热成功。origin ref 不会停在一个尚未准备好的 tip 上：A0 退出码 2 和 A1 失败都到不了一次成功的 origin 更新，失败的 `update-ref` 也不会继续。预热不会检出工作树，也不会停止 Hermes。预热失败时，桌面应用仍保持运行。
 
-预热不会运行官方 `hermes update`。在既没有 `-PrewarmOnly` 也没有 `-Apply` 时，`hermes_update.ps1` 仍会运行预热，然后停止：不关闭桌面，也不运行官方 `hermes update`。在这条路径上，日志包含 `=== prewarm only. No checkout, no Hermes stop, no hermes update. ===`。在这条路径上，退出码 0 和 `Completed.` 表示预热已结束。它们不表示官方 `hermes update` 已经运行。`-PrewarmOnly` 也是预热之后的同一次停止。两个开关都没有传入时，日志头部记录 `PrewarmOnly=False Apply=False`；传入 `-PrewarmOnly` 时，日志头部记录 `PrewarmOnly=True Apply=False`。`hermes_update.bat` 总会传入 `-PrewarmOnly`，因此运行该文件只做预热。官方 `hermes update` 只在 `-Apply` 上运行。`-Apply` 仍然先运行预热。关闭桌面和官方 `hermes update` 只在这次预热成功之后运行。预热失败时，桌面应用仍保持运行，并且不会启动官方 `hermes update`。同时传入 `-PrewarmOnly` 和 `-Apply` 会在预热之前被拒绝。`-Apply` 仍可能使用网络。不要把一次成功的预热当作更新已完成。本仓库此前发布的一版脚本曾在一台 Windows 机器上完成过一次 `-Apply`。该次运行使用的是 blob `ba37bbf5e968`，不是当前的 `ecf566dc54c275edc0c8f2395711666c7617a57b`；详见下方实际运行范围。
+预热不会运行官方 `hermes update`。在既没有 `-PrewarmOnly` 也没有 `-Apply` 时，`hermes_update.ps1` 仍会运行预热，然后停止：不关闭桌面，也不运行官方 `hermes update`。在这条路径上，日志包含 `=== prewarm only. No checkout, no Hermes stop, no hermes update. ===`。在这条路径上，退出码 0 和 `Completed.` 表示预热已结束。它们不表示官方 `hermes update` 已经运行。`-PrewarmOnly` 也是预热之后的同一次停止。两个开关都没有传入时，日志头部记录 `PrewarmOnly=False Apply=False`；传入 `-PrewarmOnly` 时，日志头部记录 `PrewarmOnly=True Apply=False`。`hermes_update.bat` 总会传入 `-PrewarmOnly`，因此运行该文件只做预热。官方 `hermes update` 只在 `-Apply` 上运行。`-Apply` 仍然先运行预热。关闭桌面和官方 `hermes update` 只在这次预热成功之后运行。预热失败时，桌面应用仍保持运行，并且不会启动官方 `hermes update`。同时传入 `-PrewarmOnly` 和 `-Apply` 会在预热之前被拒绝。`-Apply` 仍可能使用网络。不要把一次成功的预热当作更新已完成。本仓库此前发布的一版脚本曾在一台 Windows 机器上完成过一次 `-Apply`。该次运行使用的是 blob `ba37bbf5e968`，不是当前的 `ad08c3e09dd07cc29f5cb61034bea44703c7c19c`；详见下方实际运行范围。
 
 `$Branch` 默认值为 `main`。省略该参数时，预热和 `-Apply` 使用同一默认值。这个默认值由包装器自身选择；它不会检查、推断或保留本地安装所配置的更新 channel。若要以 `stable` 或其他分支为目标，请显式传入 `-Branch`。预热期间，该名称会作为分支在官方 `NousResearch/hermes-agent` 仓库中查找。对于 `-Apply`，包装器将同一名称传给 `hermes update --branch`，且不会重写已安装仓库的 remote 配置。显式指定其他分支，并不构成对所有分支兼容性的保证。
 
@@ -37,19 +37,19 @@
 
 失败路径不得运行 `hermes --version`、重新启动桌面应用，或输出 `=== apply finished ===`。版本字符串或命令输出不能证明代码和依赖彼此一致。`hermes update` 返回 0，只表示 native 更新命令报告成功；它不代表包装器独立验证了安装是否健康或内部是否一致。包装器可以在成功路径上记录版本输出，但不得将其描述为验证，也不得将其用作验证门槛。`=== apply finished ===` 标记仅用于 native 更新命令报告成功后，Apply 流程到达成功路径完成点的情况。
 
-在当前的 `hermes_update.ps1` blob `ecf566dc54c275edc0c8f2395711666c7617a57b` 中，`hermes update` 返回非零退出码时，会停止运行计时、清除注入的环境变量、重启 Gateway，并返回原来的退出码。只有该退出码为 0 时，才会在同样的变量清理和 Gateway 重启之后运行 `hermes --version`、重新启动桌面应用、输出 `=== apply finished ===` 和 `Completed.`。这条 Apply 失败路径与 blob `a6a79ec1c363`（main `cf84dbc`）相同。2026 年 11 月 29 日实际运行过的 blob `ba37bbf5e968`，会在两次镜像尝试都失败后执行这些成功步骤。那不是当前脚本的失败路径。
+在当前的 `hermes_update.ps1` blob `ad08c3e09dd07cc29f5cb61034bea44703c7c19c` 中，`hermes update` 返回非零退出码时，会停止运行计时、清除注入的环境变量、重启 Gateway，并返回原来的退出码。只有该退出码为 0 时，才会在同样的变量清理和 Gateway 重启之后运行 `hermes --version`、重新启动桌面应用、输出 `=== apply finished ===` 和 `Completed.`。这条 Apply 失败路径与 blob `a6a79ec1c363`（main `cf84dbc`）相同。2026 年 11 月 29 日实际运行过的 blob `ba37bbf5e968`，会在两次镜像尝试都失败后执行这些成功步骤。那不是当前脚本的失败路径。
 
 在 A4 预热期间，包装器会分别判断镜像派生的 Electron 缓存和官方 URL 派生的缓存。仅仅存在的 zip 不会被复用。只有当 zip 存在、zip 旁边的本地元数据文件可用，并且对该 zip 重新计算的 SHA-256 与该文件中的预期 SHA-256 一致时，该缓存位置才会被复用。两个位置都复用，还要求它们的预期 SHA-256 相同。zip 旁边的本地元数据文件，保存本工具先前接受的预期 SHA-256。它不是官方真实性的证明。如果本地元数据缺失或不可用，包装器会从同一个 npmmirror 版本目录读取 `SHASUMS256.txt`，就地计算已有 zip 的哈希，并且只在哈希匹配时写入本地元数据。仅仅缺少本地元数据，并不会因此强制重新下载 zip。哈希不匹配或 zip 无法读取时，使用下载路径。如果无法取得预期摘要，包装器不接受该缓存，也不下载无法校验的 zip。需要下载时，以退出码 4 停止。
 
 如果镜像位置有效，而官方位置缺失、无效，或针对另一个预期 SHA-256 有效，包装器会用镜像 zip 重新生成官方位置。内容写入该位置目录中的一个唯一临时文件，在可写句柄上 flush 之后计算哈希，只有哈希匹配时才替换正式文件。这次重建不会再次下载镜像 zip。如果镜像位置无效，包装器会从该 npmmirror 目录下载 zip 和校验和列表，在下载到镜像位置旁的临时文件时计算哈希，并原子替换镜像文件。它不会把官方位置复制回镜像位置。如果官方位置已经针对同一个预期 SHA-256 有效，则保留不动。
 
-当官方 URL 派生缓存位置缺失、无效，或针对另一个预期 SHA-256 有效时，向该位置的复制仍会发生。当前脚本 blob `ecf566dc54c275edc0c8f2395711666c7617a57b` 仍会执行这次复制。是否应保留或改变这种复制行为仍未决定；这里讨论的是一项现有行为，而不是要新增的未来功能，这次加固也不结束该决定。预期摘要来自同一镜像的 `SHASUMS256.txt`，或者来自本地元数据中已经用于接受源文件的摘要。同源 SHA-256 可以发现截断、意外损坏和不完整的复制。它不能表明 zip 来自官方 Electron 或 GitHub：校验和文件和 zip 可以被一起替换。之后如果某次更新在没有镜像配置的情况下使用官方 URL，可能会复用这个缓存文件，而没有独立确认其官方来源。
+当官方 URL 派生缓存位置缺失、无效，或针对另一个预期 SHA-256 有效时，向该位置的复制仍会发生。当前脚本 blob `ad08c3e09dd07cc29f5cb61034bea44703c7c19c` 仍会执行这次复制。是否应保留或改变这种复制行为仍未决定；这里讨论的是一项现有行为，而不是要新增的未来功能，这次加固也不结束该决定。预期摘要来自同一镜像的 `SHASUMS256.txt`，或者来自本地元数据中已经用于接受源文件的摘要。同源 SHA-256 可以发现截断、意外损坏和不完整的复制。它不能表明 zip 来自官方 Electron 或 GitHub：校验和文件和 zip 可以被一起替换。之后如果某次更新在没有镜像配置的情况下使用官方 URL，可能会复用这个缓存文件，而没有独立确认其官方来源。
 
 运行日志是安装根目录中的 `hermes-weaknet-update.log`，不在本脚本旁边。
 
 ## 已实际运行的范围
 
-三次运行都在同一台 Windows 机器、同一个运行环境中完成，使用的是 `blob:none` 克隆。前两次使用该工具更早的未公开版本。第三次是 2026 年 11 月 29 日，使用的是当天发布在本仓库中的脚本，即 `hermes_update.ps1` blob `ba37bbf5e968`。当前脚本是 blob `ecf566dc54c275edc0c8f2395711666c7617a57b`。blob `5318487150ca` 在本树中替换 blob `a6a79ec1c363`（main `cf84dbc`）。同一台机器可以减少环境差异，但不能证明未公开版本、`ba37bbf5e968`、`a6a79ec1c363` 和 `5318487150ca` 行为相同。前两次记录的是早期未公开版本的实际成功使用，不是对已发布脚本的测试。11 月 29 日这次运行也不是对 `a6a79ec1c363` 或 `5318487150ca` 的测试，包括 Apply 失败路径、运行状态计时、批处理启动器的退出码，以及 Electron 缓存检查。
+三次运行都在同一台 Windows 机器、同一个运行环境中完成，使用的是 `blob:none` 克隆。前两次使用该工具更早的未公开版本。第三次是 2026 年 11 月 29 日，使用的是当天发布在本仓库中的脚本，即 `hermes_update.ps1` blob `ba37bbf5e968`。当前脚本是 blob `ad08c3e09dd07cc29f5cb61034bea44703c7c19c`。blob `5318487150ca` 在本树中替换 blob `a6a79ec1c363`（main `cf84dbc`）。同一台机器可以减少环境差异，但不能证明未公开版本、`ba37bbf5e968`、`a6a79ec1c363` 和 `5318487150ca` 行为相同。前两次记录的是早期未公开版本的实际成功使用，不是对已发布脚本的测试。11 月 29 日这次运行也不是对 `a6a79ec1c363` 或 `5318487150ca` 的测试，包括 Apply 失败路径、运行状态计时、批处理启动器的退出码，以及 Electron 缓存检查。
 
 | 日期 | 工具阶段 | Hermes 更新跨度 | 结果 |
 | --- | --- | --- | --- |

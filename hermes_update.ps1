@@ -32,6 +32,9 @@ $script:TimerRunspace = $null
 $script:TimerHandle = $null
 $script:TimerClosed = $false
 $script:LogMutex = New-Object System.Threading.Mutex -ArgumentList @($false)
+# Last Add-LogRaw monotonic stamp. Null until Start-RunTimer.
+# The timer runspace reads it. Not a measure of process activity.
+$script:LogChannelStamp = $null
 $global:HermesWeaknetTimerCancel = $null
 # Wake the timer if the process is leaving without Exit-Script, including Ctrl+C.
 # Signaling only. This does not print Completed or Stopped.
@@ -56,6 +59,12 @@ function Add-LogRaw([string]$Text) {
             }
         }
         Add-Content -LiteralPath $Log -Value $Text -Encoding UTF8
+        # The line was recorded on the wrapper log channel. Restart the
+        # silence interval. This does not describe the rest of the process.
+        # Elapsed does not call this function.
+        if ($null -ne $script:LogChannelStamp) {
+            $script:LogChannelStamp['Stamp'] = [int64][Diagnostics.Stopwatch]::GetTimestamp()
+        }
     } catch {
     } finally {
         if ($acquired) {
@@ -108,6 +117,13 @@ function Close-RunTimer {
 function Start-RunTimer {
     if ($script:TimerPs) { return }
     $script:RunStartedAt = Get-Date
+    # Shared with the timer runspace. Add-LogRaw replaces Stamp after it
+    # records a line. The silence interval uses this counter, not wall-clock
+    # ticks, because a clock step can jump. Printed Elapsed still uses
+    # $script:RunStartedAt.
+    $script:LogChannelStamp = [hashtable]::Synchronized(@{
+        Stamp = [int64][Diagnostics.Stopwatch]::GetTimestamp()
+    })
     # Wall-clock feedback only. Not a measure of network or work progress.
     Write-RunStatus 'In progress...' -AlwaysShow
     $rs = $null
@@ -122,36 +138,55 @@ function Start-RunTimer {
         $ps = [powershell]::Create()
         $ps.Runspace = $rs
         $null = $ps.AddScript({
-            param($cancel, $startedAt, $logPath, $mutex)
+            param($cancel, $startedAt, $logPath, $mutex, $channelStamp)
+            # Wake about every 15 seconds. Append Elapsed only when the
+            # wrapper log channel has had no new line for 30 seconds.
+            # While that continues, later wakes keep appending Elapsed.
+            # A new line on that channel starts the 30 seconds again.
+            # When that channel has been silent for the threshold, this
+            # appends a wait-time hint. It does not say the whole program
+            # is inactive. Native output that never enters the channel is
+            # not observed. Do not store a new stamp in this loop.
+            # Elapsed is not a log-channel line, and storing one would
+            # make continued silence print every 30 seconds.
+            $frequency = [decimal][Diagnostics.Stopwatch]::Frequency
+            $silenceLimit = [decimal]::Multiply([decimal]30, $frequency)
             try {
                 while ($true) {
                     $signaled = $false
                     try { $signaled = $cancel.WaitOne(15000) } catch { break }
                     if ($signaled) { break }
                     try { if ($cancel.WaitOne(0)) { break } } catch { break }
-                    $elapsed = (Get-Date) - $startedAt
-                    if ($elapsed.Ticks -lt 0) { $elapsed = [TimeSpan]::Zero }
-                    $text = 'Elapsed: {0:00}:{1:00}:{2:00}' -f [int][math]::Floor($elapsed.TotalHours), $elapsed.Minutes, $elapsed.Seconds
-                    try { Write-Host $text } catch {}
-                    $acquired = $false
-                    try {
-                        if ($mutex) {
-                            try {
-                                $acquired = $mutex.WaitOne(2000)
-                            } catch [System.Threading.AbandonedMutexException] {
-                                $acquired = $true
+                    # Monotonic counter, not [DateTime] ticks. Decimal
+                    # subtraction keeps the low bits of a large counter.
+                    $last = [int64]$channelStamp['Stamp']
+                    $now = [Diagnostics.Stopwatch]::GetTimestamp()
+                    $silentFor = [decimal]::Subtract([decimal]$now, [decimal]$last)
+                    if ([decimal]::Compare($silentFor, $silenceLimit) -ge 0) {
+                        $elapsed = (Get-Date) - $startedAt
+                        if ($elapsed.Ticks -lt 0) { $elapsed = [TimeSpan]::Zero }
+                        $text = 'Elapsed: {0:00}:{1:00}:{2:00}' -f [int][math]::Floor($elapsed.TotalHours), $elapsed.Minutes, $elapsed.Seconds
+                        try { Write-Host $text } catch {}
+                        $acquired = $false
+                        try {
+                            if ($mutex) {
+                                try {
+                                    $acquired = $mutex.WaitOne(2000)
+                                } catch [System.Threading.AbandonedMutexException] {
+                                    $acquired = $true
+                                }
                             }
-                        }
-                        Add-Content -LiteralPath $logPath -Value $text -Encoding UTF8
-                    } catch {
-                    } finally {
-                        if ($acquired) {
-                            try { [void]$mutex.ReleaseMutex() } catch {}
+                            Add-Content -LiteralPath $logPath -Value $text -Encoding UTF8
+                        } catch {
+                        } finally {
+                            if ($acquired) {
+                                try { [void]$mutex.ReleaseMutex() } catch {}
+                            }
                         }
                     }
                 }
             } catch {}
-        }).AddArgument($script:TimerCancel).AddArgument($script:RunStartedAt).AddArgument($Log).AddArgument($script:LogMutex)
+        }).AddArgument($script:TimerCancel).AddArgument($script:RunStartedAt).AddArgument($Log).AddArgument($script:LogMutex).AddArgument($script:LogChannelStamp)
         $script:TimerRunspace = $rs
         $script:TimerPs = $ps
         $script:TimerHandle = $ps.BeginInvoke()
