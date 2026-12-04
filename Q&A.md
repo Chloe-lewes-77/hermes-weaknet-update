@@ -223,7 +223,7 @@ Anything else non-zero, including a Python traceback reported as exit 1, is a st
 
 The prewarm pin and the final Apply target serve different purposes.
 
-During A0, the wrapper pins the target branch tip to a specific commit SHA. After the tip recheck succeeds, A1 prepares objects for that pinned SHA. The local `origin/<branch>` ref is updated to that SHA only after A1's final check reports `missing_blobs=0`. If A0 exits 2, or A1 fails, that update is not reached. If `update-ref` fails, prewarm stops with a non-zero exit and does not continue into later stages or report success.
+During A0, the wrapper pins the target branch tip to a specific commit SHA. A successful segment fetch may move `refs/prewarm/checkpoint` to that segment SHA. That checkpoint is not the origin ref, and this fetch does not update `HEAD`. After the tip recheck succeeds, A1 prepares objects for that pinned SHA. The local `origin/<branch>` ref is updated to that SHA only after A1's final check reports `missing_blobs=0`. If A0 exits 2, A1 fails, or the tip recheck exits 5, that origin update is not reached. The checkpoint may remain at the last successful segment SHA. If `update-ref` fails, prewarm stops with a non-zero exit and does not continue into later stages or report success. The segment-fetch rule is recorded under A0 segment fetch reachability.
 
 Apply does not receive or use that pinned SHA as its update target. The wrapper invokes the native updater with the same branch name:
 
@@ -259,7 +259,7 @@ The component-specific mirror paths and verification mechanisms are documented s
 
 The wrapper is a mirror path around Hermes's own `hermes update`, not a replacement updater. It does not provide its own transactional rollback or recovery guarantees for an interrupted native update.
 
-This boundary does not mean that the wrapper is read-only or that it never writes to installation-related storage. Prewarm may write Git objects to the shared object database, update the local `origin/<branch>` ref to the pinned tip only after A1 verifies `missing_blobs=0`, write to the Hermes PM store, and copy an Electron artifact into the official-URL-derived cache location after a temp-file SHA-256 check and an atomic replace. If A0 exits with code 2, or A1 fails, the ref update is not reached. If the ref update fails, later prewarm stages do not run and prewarm success is not reported. These operations are distinct from checking out or replacing the Hermes working-tree code, or installing and synchronizing dependencies in the installation's virtual environment; those remain part of the native `hermes update` process.
+This boundary does not mean that the wrapper is read-only or that it never writes to installation-related storage. Prewarm may write Git objects to the shared object database, point `refs/prewarm/checkpoint` at a segment SHA only when that segment fetch succeeds, update the local `origin/<branch>` ref to the pinned tip only after A1 verifies `missing_blobs=0`, write to the Hermes PM store, and copy an Electron artifact into the official-URL-derived cache location after a temp-file SHA-256 check and an atomic replace. If A0 exits with code 2, A1 fails, or the tip recheck exits 5, the origin ref update is not reached. A checkpoint left by an earlier successful segment fetch may remain. If the origin ref update fails, later prewarm stages do not run and prewarm success is not reported. These operations are distinct from checking out or replacing the Hermes working-tree code, or installing and synchronizing dependencies in the installation's virtual environment; those remain part of the native `hermes update` process.
 
 The fact that prewarm may copy an Electron artifact into the official-URL-derived cache location does not resolve the open decision recorded in PR #5 about whether that copying behavior should be retained or changed. Checking the temp file and replacing atomically does not resolve that decision either.
 
@@ -289,6 +289,24 @@ When that exit code is 0, the same variable cleanup and Gateway restart run firs
 
 Blob `ba37bbf5e968` did run `--version`, the desktop relaunch, and `=== apply finished ===` after both mirror attempts failed. That description is historical. There is no third Apply attempt against the upstream host. The prewarm `api_json` fallback to `https://api.github.com/` is not that attempt.
 
+
+## A0 segment fetch reachability
+
+A0 `fetch_sha` asks a mirror for one segment SHA at a time. Git's fetch negotiation advertises objects that local refs can reach. An object that is only in the object database, with no ref pointing at it, is not in that have list. A later segment fetch then does not declare the previous segment's objects, and the server sends those objects again.
+
+**Confirmed rule:** each segment fetch stores that SHA by fetching directly into `refs/prewarm/checkpoint`. The fetch uses the raw mirror URL. It does not fetch through the named `origin` remote, and so does not pick up that remote's partial-clone filter. The fetch does not update `HEAD`.
+
+The segment fetch keeps the existing per-command `gc.auto=0` and `maintenance.auto=false` settings, `--no-tags`, and `--no-write-fetch-head`:
+
+`git fetch <mirror-url> <sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`
+
+The checkpoint ref moves only when that fetch succeeds. If the fetch fails, the ref stays at the last successful SHA. If no segment fetch has succeeded, the ref is left as it was, including absent. On tip-recheck drift (exit 5), prewarm still does not update `refs/remotes/origin/<branch>`. The checkpoint may stay at the last successful SHA. This step does not add a separate cleanup of that ref.
+
+`refs/remotes/origin/<branch>` is updated only after A1's final check reports `missing_blobs=0`. Exit 2, a failed A1 check, and exit 5 do not perform that origin update.
+
+A later segment should receive objects that are not already reachable from the checkpoint ref and from other local refs. That is the intended negotiation effect. It is not a measured pack size, transfer volume, or elapsed time. Promisor marks are not an established cause of the repeated objects. The established mechanism is reachability: unreferenced objects do not enter the have list.
+
+A segment skipped because the object is already local does not, by that skip, move the checkpoint ref.
 
 ## Operational behavior and known limits
 
