@@ -222,7 +222,7 @@ A0、A1 或 A4 中 Python 的 `sys.exit` 会返回 PowerShell。脚本会记录 
 
 预热 pin 和最终 Apply 目标承担不同的作用。
 
-在 A0 期间，包装器将目标分支 tip 固定到一个具体的 commit SHA。tip 复核成功后，A1 会为这个已固定的 SHA 准备对象。只有在 A1 的最终检查报告 `missing_blobs=0` 之后，本地 `origin/<branch>` ref 才会更新到该 SHA。如果 A0 以退出码 2 退出，或者 A1 失败，则不会执行这次更新。如果 `update-ref` 失败，预热会以非零状态退出，并且不会继续进入后续阶段，也不会报告成功。
+在 A0 期间，包装器将目标分支 tip 固定到一个具体的 commit SHA。成功的分段 fetch 可能会把 `refs/prewarm/checkpoint` 移到该分段 SHA。这个 checkpoint 不是 origin ref，而且这次 fetch 不更新 `HEAD`。tip 复核成功后，A1 会为这个已固定的 SHA 准备对象。只有在 A1 的最终检查报告 `missing_blobs=0` 之后，本地 `origin/<branch>` ref 才会更新到该 SHA。如果 A0 以退出码 2 退出，A1 失败，或者 tip 复核以退出码 5 退出，则不会执行这次 origin 更新。checkpoint 可能仍停在上一个成功的分段 SHA。如果 `update-ref` 失败，预热会以非零状态退出，并且不会继续进入后续阶段，也不会报告成功。分段 fetch 的规则记录在“A0 分段 fetch 的可达性”。
 
 Apply 不会接收或使用这个固定 SHA 作为更新目标。包装器调用 native updater 时仍然使用相同的分支名称：
 
@@ -258,7 +258,7 @@ Apply 最终选择的 commit，由 native Hermes updater 在 Apply 期间解析�
 
 包装器是套在 Hermes 自身 `hermes update` 外面的一条镜像路径，不是替代更新器。它不会自行提供事务性回滚，也不保证 native 更新过程被中断后的恢复。
 
-这条边界并不意味着包装器是只读的，也不意味着它从不写入与安装有关的存储。预热可能向共享对象数据库写入 Git 对象；只有在 A1 确认 `missing_blobs=0` 之后，才将本地 `origin/<branch>` ref 更新到固定 tip；向 Hermes PM store 写入；以及在临时文件的 SHA-256 检查和原子替换之后，将 Electron 产物复制到官方 URL 派生缓存位置。如果 A0 以退出码 2 退出，或者 A1 失败，则不会执行 ref 更新。如果 ref 更新失败，后续预热阶段不会运行，也不会报告预热成功。这些操作不同于检出或替换 Hermes 工作树代码，也不同于在安装的虚拟环境中安装和同步依赖；后两者仍属于 native `hermes update` 流程。
+这条边界并不意味着包装器是只读的，也不意味着它从不写入与安装有关的存储。预热可能向共享对象数据库写入 Git 对象；只有在该分段 fetch 成功时，才将 `refs/prewarm/checkpoint` 指向该分段 SHA；只有在 A1 确认 `missing_blobs=0` 之后，才将本地 `origin/<branch>` ref 更新到固定 tip；向 Hermes PM store 写入；以及在临时文件的 SHA-256 检查和原子替换之后，将 Electron 产物复制到官方 URL 派生缓存位置。如果 A0 以退出码 2 退出，A1 失败，或者 tip 复核以退出码 5 退出，则不会执行 origin ref 更新。更早一次成功的分段 fetch 留下的 checkpoint 可以保留。如果 origin ref 更新失败，后续预热阶段不会运行，也不会报告预热成功。这些操作不同于检出或替换 Hermes 工作树代码，也不同于在安装的虚拟环境中安装和同步依赖；后两者仍属于 native `hermes update` 流程。
 
 预热可能将 Electron 产物复制到官方 URL 派生缓存位置这一事实，并不会解决 PR #5 中记录的开放决定，即是否应保留或改变这种复制行为。检查临时文件并做原子替换，同样不解决该决定。
 
@@ -287,6 +287,24 @@ Gateway 重启属于环境清理，不属于安装恢复、修复或健康检查
 当该退出码为 0 时，会先做同样的变量清理和 Gateway 重启。只有在这之后，脚本才会运行 `hermes --version` 并记录输出，在 `Hermes.exe` 存在时重新启动桌面应用，输出 `=== apply finished ===`，并调用 `Exit-Script -Completed`，此时状态为 `Completed.`。版本输出仍然只是日志，不是验证门槛。
 
 blob `ba37bbf5e968` 在两次镜像尝试都失败后，确实会运行 `--version`、重新启动桌面应用并输出 `=== apply finished ===`。那段描述属于当时的脚本。Apply 没有针对上游主机的第三次尝试。预热阶段 `api_json` 回退到 `https://api.github.com/` 并不是这次尝试。
+
+## A0 分段 fetch 的可达性
+
+A0 的 `fetch_sha` 每次向一个镜像请求一个分段 SHA。Git 的 fetch 协商会通告本地 ref 能够到达的对象。只存在于对象数据库中、没有任何 ref 指向的对象，不在这份 have 列表里。后一次分段 fetch 于是不会声明前一分段的对象，服务器会再次发送这些对象。
+
+**已确认的规则：** 每次分段 fetch 都通过直接 fetch 到 `refs/prewarm/checkpoint` 来保存该 SHA。这次 fetch 使用原始镜像 URL。它不经过名为 `origin` 的 remote，因此也不会带上该 remote 的 partial-clone filter。这次 fetch 不更新 `HEAD`。
+
+这次分段 fetch 保留现有的单次命令设置 `gc.auto=0` 和 `maintenance.auto=false`，以及 `--no-tags` 和 `--no-write-fetch-head`：
+
+`git fetch <mirror-url> <sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`
+
+checkpoint ref 仅在该 fetch 成功时移动。如果 fetch 失败，ref 留在上一个成功的 SHA。如果还没有成功的分段 fetch，ref 保持原样，包括本来就不存在的情况。tip 复核发生漂移（退出码 5）时，预热仍然不更新 `refs/remotes/origin/<branch>`。checkpoint 可以留在上一个成功的 SHA。这一步不为该 ref 另做清理。
+
+`refs/remotes/origin/<branch>` 仍然只在 A1 的最终检查报告 `missing_blobs=0` 之后才更新。退出码 2、失败的 A1 检查，以及退出码 5，都不会执行这次 origin 更新。
+
+后续分段应当收到从 checkpoint ref 以及其他本地 ref 尚不可达的对象。这是预期的协商效果。它不是已测量的 pack 大小、传输量或耗时。promisor 标记不是重复对象的一项已确立原因。已确立的机制是可达性：未被引用的对象不会进入 have 列表。
+
+因为对象已经在本地而跳过的分段，不会仅凭这次跳过就移动 checkpoint ref。
 
 ## 运行行为与已知限制
 

@@ -13,11 +13,11 @@
 在停止任何服务之前，无论落后多少个提交，它始终会：
 
 1. 固定一个目标 SHA。如果在 pin 完成前实时 tip 发生变化，它会停止。
-2. 以可重试的小分段获取缺失的提交。短差距与长差距走同一条路径。
+2. 以可重试的小分段获取缺失的提交，并直接写入 `refs/prewarm/checkpoint`。短差距与长差距走同一条路径。
 3. 使用 `git --no-lazy-fetch ls-tree -r` 清点已固定的 SHA，并获取缺失的 blob，直到 `missing_blobs=0`。
 4. 对照本地 uv / Electron 缓存检查目标 lockfiles，并补齐缺失的部分。已存在的 Electron zip 只有在与预期 SHA-256 一致时才会被复用；否则会重新准备该缓存位置。
 
-预热会写入对象存储和缓存。A0 tip 复核匹配后，A1 会针对这个已固定的 SHA 清点并补齐 blob。只有在 A1 的最终检查报告 `missing_blobs=0` 之后，才会把本地 `origin/<branch>` ref 更新到该 SHA。如果 A0 以退出码 2 退出，或者 A1 失败，则不会执行这次更新。如果 `update-ref` 失败，预热会打印错误，以非零状态退出，不会运行 A2、A3 或 A4，也不会报告预热成功。ref 不会停在一个尚未准备好的 tip 上：A0 退出码 2 和 A1 失败都到不了一次成功的更新，失败的 `update-ref` 也不会继续。预热不会检出工作树，也不会停止 Hermes。预热失败时，桌面应用仍保持运行。
+预热会写入对象存储和缓存。每次 A0 分段 fetch 都使用原始镜像 URL，形式为 `git fetch <mirror-url> <sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`，并保留现有的单次命令设置 `gc.auto=0` 和 `maintenance.auto=false`。它不使用名为 `origin` 的 remote，也不更新 `HEAD`。checkpoint ref 仅在该 fetch 成功时移动。fetch 失败时，它留在上一个成功的 SHA。后续分段应当收到从该 checkpoint ref 以及其他本地 ref 尚不可达的对象。这是让已获取的 SHA 可被 ref 到达之后的预期效果；它不是已测量的 pack 大小、传输量或耗时。A0 tip 复核匹配后，A1 会针对这个已固定的 SHA 清点并补齐 blob。只有在 A1 的最终检查报告 `missing_blobs=0` 之后，才会把本地 `origin/<branch>` ref 更新到该 SHA。如果 A0 以退出码 2 退出，A1 失败，或者 tip 复核以退出码 5 退出，则不会执行这次 origin 更新。checkpoint 可能仍停在上一个成功的分段 SHA。如果 `update-ref` 失败，预热会打印错误，以非零状态退出，不会运行 A2、A3 或 A4，也不会报告预热成功。origin ref 不会停在一个尚未准备好的 tip 上：A0 退出码 2 和 A1 失败都到不了一次成功的 origin 更新，失败的 `update-ref` 也不会继续。预热不会检出工作树，也不会停止 Hermes。预热失败时，桌面应用仍保持运行。
 
 `hermes update` 本身需要显式选择（`-Apply`）。这条路径仍可能使用网络。不要把一次成功的预热当作更新已完成。本仓库此前发布的一版脚本曾在一台 Windows 机器上完成过一次 `-Apply`。该次运行使用的是 blob `ba37bbf5e968`，不是当前的 `448d410f40db`；详见下方实际运行范围。
 

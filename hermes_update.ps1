@@ -316,6 +316,7 @@ segment = int(sys.argv[4])
 sys.path.insert(0, str(repo))
 
 target_ref = f"refs/remotes/origin/{branch}"
+checkpoint_ref = "refs/prewarm/checkpoint"
 mirrors = [
     "https://gh-proxy.com/https://github.com/NousResearch/hermes-agent.git",
     "https://ghproxy.net/https://github.com/NousResearch/hermes-agent.git",
@@ -1154,7 +1155,7 @@ def fetch_sha(sha):
             "-c", "maintenance.auto=false",
             "-c", "http.lowSpeedLimit=1",
             "-c", "http.lowSpeedTime=120",
-            "fetch", url, sha, "--no-tags", "--no-write-fetch-head",
+            "fetch", url, f"{sha}:{checkpoint_ref}", "--no-tags", "--no-write-fetch-head",
         ]
         try:
             r = _run_fetch(cmd, backstop_s, fetch_env)
