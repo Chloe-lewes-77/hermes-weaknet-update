@@ -808,7 +808,14 @@ def fetch_sha(sha):
             def _invalid(handle):
                 if not handle:
                     return True
-                value = int(handle)
+                if isinstance(handle, ctypes.c_void_p):
+                    value = handle.value
+                    if value is None:
+                        return True
+                elif isinstance(handle, (bytes, bytearray)):
+                    value = int.from_bytes(bytes(handle)[:8], "little")
+                else:
+                    value = int(handle)
                 return value in (-1, ctypes.c_void_p(-1).value)
 
             def _close(handle):
@@ -1155,7 +1162,7 @@ def fetch_sha(sha):
             "-c", "maintenance.auto=false",
             "-c", "http.lowSpeedLimit=1",
             "-c", "http.lowSpeedTime=120",
-            "fetch", url, f"{sha}:{checkpoint_ref}", "--no-tags", "--no-write-fetch-head",
+            "fetch", url, f"+{sha}:{checkpoint_ref}", "--no-tags", "--no-write-fetch-head",
         ]
         try:
             r = _run_fetch(cmd, backstop_s, fetch_env)
