@@ -5,6 +5,9 @@ Does not run prewarm or official hermes update. Checks that hermes_apply.bat
 only selects the existing -Apply path, that hermes_update.bat and
 hermes_update.ps1 are unchanged, and that the English and Chinese docs state
 the no-switch default.
+
+.gitattributes pins *.ps1, *.bat, and *.md to LF on checkout. read_text()
+and unchanged() still compare the working tree with the stored LF bytes.
 """
 
 import subprocess
@@ -215,9 +218,29 @@ def check_ps1(text):
         raise AssertionError("no-switch stop is no longer the single -Apply gate")
 
 
+LINE_ENDING_PIN = (
+    "*.ps1 text eol=lf",
+    "*.bat text eol=lf",
+    "*.md text eol=lf",
+)
+
+
+def check_line_ending_pin():
+    text = read_text(ROOT / ".gitattributes", ascii_only=True)
+    lines = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    for rule in LINE_ENDING_PIN:
+        if rule not in lines:
+            raise AssertionError(".gitattributes is missing: %s" % rule)
+
+
 def main():
     if (ROOT / "hermes_apply.ps1").exists():
         raise AssertionError("hermes_apply.ps1 duplicates the wrapper")
+    check_line_ending_pin()
     unchanged(PS1)
     unchanged(UPDATE_BAT)
     ps1 = read_text(PS1, ascii_only=True)

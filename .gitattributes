@@ -1,0 +1,4 @@
+# Checkout stays LF when core.autocrlf is true. The stored blobs are already LF.
+*.ps1 text eol=lf
+*.bat text eol=lf
+*.md text eol=lf
