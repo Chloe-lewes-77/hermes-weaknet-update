@@ -365,7 +365,7 @@ def run_mode(script_text, mode):
     env["ELAPSED_LOG"] = str(log_path)
     env["ELAPSED_MARKER"] = str(marker_path)
     proc = subprocess.Popen(
-        [HOST, "-NoProfile", "-NonInteractive", "-File", str(script)],
+        [HOST, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
