@@ -3,12 +3,12 @@
 
 These run the embedded prewarm Python from hermes_update.ps1.
 
-Not covered: the Windows job-object path. These checks compile it and check
-that the fetch is created suspended, assigned to the job, and only then
-resumed, and that a timeout calls TerminateJobObject with taskkill /T as the
-fallback. They do not create a job, do not run taskkill, and do not show that
-a descendant such as git rev-list is killed. That failure mode is Windows-only
-and is not executed here.
+Not covered: the Windows job-object path. These checks compile the shared
+runner and check that the process is created suspended, assigned to the job,
+and only then resumed, and that a fetch timeout calls TerminateJobObject with
+taskkill /T as the fetch fallback. They do not create a job, do not run
+taskkill, and do not show that a descendant such as git rev-list is killed.
+That failure mode is Windows-only and is not executed here.
 """
 
 import ast
@@ -20,7 +20,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -144,17 +143,6 @@ def extract_function(src, name):
     raise AssertionError("missing " + name)
 
 
-def extract_nested(src, outer, inner):
-    tree = ast.parse(src)
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == outer:
-            for sub in node.body:
-                if isinstance(sub, ast.FunctionDef) and sub.name == inner:
-                    segment = ast.get_source_segment(src, sub)
-                    return textwrap.dedent(segment)
-    raise AssertionError("missing %s.%s" % (outer, inner))
-
-
 def prewarm_text():
     return extract_prewarm(PS1.read_text(encoding="utf-8"))
 
@@ -208,13 +196,14 @@ def check_source():
         raise AssertionError("backstop is not applied through the tree-aware wait")
     if "while failures < 4" not in fetch or src.count("while failures < 4") != 1:
         raise AssertionError("shared four-failure cap changed")
-    if "start_new_session=True" not in fetch or "os.killpg" not in fetch:
+    runner = extract_function(src, "_run_git")
+    if "start_new_session=True" not in runner or "os.killpg" not in runner:
         raise AssertionError("POSIX process-group kill is missing")
-    created = fetch.index("CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT")
-    assigned = fetch.index('AssignProcessToJobObject(state["job"], state["process"])')
-    resumed = fetch.index('ResumeThread(state["thread"])')
+    created = runner.index("CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT")
+    assigned = runner.index('AssignProcessToJobObject(state["job"], state["process"])')
+    resumed = runner.index('ResumeThread(state["thread"])')
     if not (created < assigned < resumed):
-        raise AssertionError("job is not assigned before the suspended fetch is resumed")
+        raise AssertionError("job is not assigned before the suspended process is resumed")
     for needle in (
         "CREATE_SUSPENDED",
         "AssignProcessToJobObject",
@@ -222,21 +211,25 @@ def check_source():
         "taskkill",
         "a0 fetch tree still alive",
     ):
-        if needle not in fetch:
+        if needle not in runner:
             raise AssertionError("missing %s" % needle)
-    if fetch.count("a0 fetch tree still alive") != 2:
+    if runner.count("a0 fetch tree still alive") != 1 or fetch.count("a0 fetch tree still alive") != 1:
         raise AssertionError("tree-alive signal is not shared by the raise and the handler")
-    rest = src.replace(fetch, "", 1)
-    for needle in ("lowSpeed", "backstop_s", "killpg", "TerminateJobObject", "taskkill"):
-        if needle in rest:
+    outside_fetch = src.replace(fetch, "", 1)
+    for needle in ("lowSpeed", "backstop_s"):
+        if needle in outside_fetch:
             raise AssertionError("%s leaked outside fetch_sha" % needle)
+    outside_runner = outside_fetch.replace(runner, "", 1)
+    for needle in ("killpg", "TerminateJobObject", "taskkill"):
+        if needle in outside_runner:
+            raise AssertionError("%s leaked outside the shared runner" % needle)
     if "timeout=25" not in src or "timeout=90" not in src:
         raise AssertionError("pin or A1 timeout changed")
     if '["git", "-C", str(repo), "update-ref", target_ref, pinned]' not in src:
         raise AssertionError("update-ref invocation changed")
     if "tmp_" in fetch or "objects/pack" in fetch:
         raise AssertionError("fetch_sha gained pack cleanup")
-    print("source: 1 byte/s for 120s, 600s backstop, and tree kill are inside fetch_sha only")
+    print("source: 1 byte/s for 120s and the 600s backstop stay inside fetch_sha")
     print("Windows job-object path: source order only; not executed")
 
 
@@ -299,6 +292,8 @@ def run_fetch_sha(actions, backstop_s):
             "subprocess": subprocess,
             "checkpoint_ref": "refs/prewarm/checkpoint",
         }
+        runner = extract_function(prewarm_text(), "_run_git")
+        exec(compile(runner, "_run_git_test.py", "exec"), ns)
         exec(compile(replaced, "fetch_sha_test.py", "exec"), ns)
         buf = io.StringIO()
         t0 = time.time()
@@ -478,10 +473,10 @@ def check_each_call_starts_at_the_first_mirror():
 
 
 def load_run_fetch():
-    src = extract_nested(prewarm_text(), "fetch_sha", "_run_fetch")
+    src = extract_function(prewarm_text(), "_run_git")
     ns = {}
-    exec(compile(src, "_run_fetch_test.py", "exec"), ns)
-    return ns["_run_fetch"]
+    exec(compile(src, "_run_git_test.py", "exec"), ns)
+    return ns["_run_git"]
 
 
 def check_posix_tree_kill_leaves_unrelated_process():
