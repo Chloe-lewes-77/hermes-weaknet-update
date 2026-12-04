@@ -4,6 +4,8 @@
 
 Windows wrapper that prepares a Hermes Agent git install before `hermes update`, for an unreliable network. It is not an official updater, not a zero-risk updater, and not a fully offline switch.
 
+The wrapper supplements mirror-fetch for a Managed source checkout, then optionally runs official `hermes update`. It is not a universal updater for every Windows or macOS install method.
+
 It is a mirror path around Hermes's own update, not a replacement updater. It does not provide its own transactional rollback or recovery guarantees for an interrupted native update.
 
 The wrapper calls the Hermes install already on the machine. It does not vendor Hermes, Git, Python, Electron, or mirror binaries. Mirrors only move bytes. A matching hash is not proof of origin. For artifact and object transfers that use mirrors, the wrapper retrieves bytes through those mirrors rather than relying on a direct upstream connection for those transfers. If a mirror is compromised, an artifact and its expected hash may be replaced together when both are obtained through the same mirror path; a local hash check may still pass. This was a design-time choice. It does not, by itself, permanently accept any component's same-source verification, authorize copying an artifact into an official cache location merely because a hash matched, require an update to proceed when a mirror fails, or authorize fallback to upstream during `-Apply`.
@@ -19,7 +21,7 @@ Before any service is stopped it always, regardless of how many commits behind:
 
 Prewarm writes to the object store and caches. Each A0 segment fetch uses the raw mirror URL, in the form `git fetch <mirror-url> <sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`, and keeps the existing per-command `gc.auto=0` and `maintenance.auto=false` settings. It does not use the named `origin` remote, and it does not update `HEAD`. The checkpoint ref moves only when that fetch succeeds. A failed fetch leaves it at the last successful SHA. A later segment should receive objects that are not already reachable from that checkpoint ref and from other local refs. That is the intended effect of making the fetched SHA ref-reachable; it is not a measured pack size, transfer volume, or elapsed time. After the A0 tip recheck matches, A1 inventories and fills blobs for that pinned SHA. The local `origin/<branch>` ref is updated to the pinned SHA only after A1's final check reports `missing_blobs=0`. If A0 exits 2, A1 fails, or the tip recheck exits 5, that origin update is not reached. The checkpoint may remain at the last successful segment SHA. If `update-ref` fails, prewarm prints an error, exits non-zero, does not run A2, A3, or A4, and does not report prewarm success. The origin ref is not left pointing at an unprepared tip: A0 exit 2 and an A1 failure never reach a successful origin update, and a failed `update-ref` does not proceed. Prewarm does not check out the worktree and it does not stop Hermes. A failed prewarm leaves the desktop running.
 
-`hermes update` itself is opt-in (`-Apply`). That path can still use the network. Do not treat a successful prewarm as a finished update. An earlier script revision published in this repository completed an `-Apply` run once on one Windows machine. That run used blob `ba37bbf5e968`, not the current blob `448d410f40db`; see the observed scope below.
+Prewarm does not run official `hermes update`. With neither `-PrewarmOnly` nor `-Apply`, `hermes_update.ps1` still runs prewarm and then stops: no desktop close, and no official `hermes update`. On that path the log contains `=== prewarm only. No checkout, no Hermes stop, no hermes update. ===`. On that path, exit 0 and `Completed.` mean the prewarm finished. They do not mean official `hermes update` ran. `-PrewarmOnly` is that same stop after prewarm. The log header records `PrewarmOnly=False Apply=False` when neither switch was passed, and `PrewarmOnly=True Apply=False` when `-PrewarmOnly` was passed. `hermes_update.bat` always passes `-PrewarmOnly`, so a run of that file is prewarm only. Official `hermes update` runs only on `-Apply`. `-Apply` still runs prewarm first. The desktop close and official `hermes update` run only after that prewarm succeeds. A failed prewarm leaves the desktop running and does not start official `hermes update`. `-PrewarmOnly` and `-Apply` together are refused before prewarm. `-Apply` can still use the network. Do not treat a successful prewarm as a finished update. An earlier script revision published in this repository completed an `-Apply` run once on one Windows machine. That run used blob `ba37bbf5e968`, not the current blob `448d410f40db`; see the observed scope below.
 
 `$Branch` defaults to `main`. When the parameter is omitted, prewarm and `-Apply` use that same default. The wrapper chooses this default itself; it does not inspect, infer, or preserve the update channel configured by the local installation. To target `stable` or another branch, pass `-Branch` explicitly. During prewarm, that name is looked up as a branch in the official `NousResearch/hermes-agent` repository. For `-Apply`, the wrapper passes the same name to `hermes update --branch` and does not rewrite the installed repository's remote configuration. Explicitly supplying another branch is not a compatibility guarantee for every branch.
 
@@ -63,15 +65,30 @@ This is one successful machine-specific run, not a broad reliability claim. The 
 
 ## Use
 
-Keep this script in the repository, or in your own wrapper directory. Do not copy it into the install root, and do not edit it to hard-code an install path. A default install is found automatically.
+Keep these scripts in the repository, or in your own wrapper directory. Do not copy them into the install root, and do not edit them to hard-code an install path. When `-InstallRoot` is omitted, the install is found automatically.
 
-From the directory that contains this script:
+`hermes_update.ps1` holds the update steps. `hermes_update.bat` and `hermes_apply.bat` only select a mode and launch that file. Both batch files call `powershell` (Windows PowerShell 5.1). Neither batch file forwards extra switches. Pass `-InstallRoot` or `-Branch` to `hermes_update.ps1`.
+
+Prewarm only. `hermes_update.bat` launches `hermes_update.ps1 -PrewarmOnly -PauseOnExit`. A run of `hermes_update.ps1` with no mode switch is also prewarm only, then a stop. `-PrewarmOnly` is that same stop after prewarm.
+
+From the directory that contains these scripts:
 
 ```text
+hermes_update.bat
+powershell -NoProfile -ExecutionPolicy Bypass -File ./hermes_update.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File ./hermes_update.ps1 -PrewarmOnly
 ```
 
-By default the script looks for `%LOCALAPPDATA%\hermes`. If the install is somewhere else, pass `-InstallRoot` as the directory that contains `bin\hermes.exe`. Setting `HERMES_HOME` to that same directory also works. Do not set `HERMES_HOME` to the profile directory. A Hermes session often does that; the script ignores a profile directory and still looks for the install root. If the log's install root is still the profile directory, stop.
+Apply. `hermes_apply.bat` launches `hermes_update.ps1 -Apply -PauseOnExit`. `-Apply` still runs prewarm first. The desktop close and official `hermes update` run only after that prewarm succeeds.
+
+```text
+hermes_apply.bat
+powershell -NoProfile -ExecutionPolicy Bypass -File ./hermes_update.ps1 -Apply
+```
+
+Passing `-PrewarmOnly` and `-Apply` together is refused before prewarm.
+
+When `-InstallRoot` is omitted, the script looks for `%LOCALAPPDATA%\hermes`. If the install is somewhere else, pass `-InstallRoot` as the directory that contains `bin\hermes.exe`. Setting `HERMES_HOME` to that same directory also works. Do not set `HERMES_HOME` to the profile directory. A Hermes session often does that; the script ignores a profile directory and still looks for the install root. If the log's install root is still the profile directory, stop.
 
 Failures seen before a green prewarm, confirmed handling rules, and current implementation gaps are in [Q&A.md](Q&A.md) ([简体中文](Q&A.zh-CN.md)).
 

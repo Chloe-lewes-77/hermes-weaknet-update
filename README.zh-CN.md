@@ -4,6 +4,8 @@
 
 这是一个 Windows 包装器，在不可靠网络下，为本机已经安装的、基于 Git 的 Hermes Agent 做更新前准备。它不是官方更新器，不是零风险更新器，也不是完全离线开关。
 
+包装器补充 Managed source checkout 的镜像获取，然后可选地运行官方 `hermes update`。它不是适用于每一种 Windows 或 macOS 安装方式的通用更新器。
+
 它是套在 Hermes 自身更新外面的一条镜像路径，不是替代更新器。它不会自行提供事务性回滚，也不保证 native 更新过程被中断后的恢复。
 
 包装器调用本机已有的 Hermes 安装。它不附带分发 Hermes、Git、Python、Electron 或镜像二进制文件。镜像只负责传输字节。哈希匹配不能证明来源真实性。对于使用镜像传输的产物和对象，包装器通过这些镜像获取字节，而不是在这些传输中依赖直接连接上游服务。如果镜像遭到入侵，当产物和预期哈希都通过同一镜像路径获取时，两者可能一起被替换；因此，本地哈希检查仍可能通过。这是设计时作出的选择。这项选择本身，并不意味着永久接受任何特定组件的同源验证机制，也不授权仅仅因为哈希匹配，就把产物复制到官方缓存位置，不要求在镜像失败时继续更新，更不授权在 `-Apply` 期间回退到上游来源。
@@ -19,7 +21,7 @@
 
 预热会写入对象存储和缓存。每次 A0 分段 fetch 都使用原始镜像 URL，形式为 `git fetch <mirror-url> <sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`，并保留现有的单次命令设置 `gc.auto=0` 和 `maintenance.auto=false`。它不使用名为 `origin` 的 remote，也不更新 `HEAD`。checkpoint ref 仅在该 fetch 成功时移动。fetch 失败时，它留在上一个成功的 SHA。后续分段应当收到从该 checkpoint ref 以及其他本地 ref 尚不可达的对象。这是让已获取的 SHA 可被 ref 到达之后的预期效果；它不是已测量的 pack 大小、传输量或耗时。A0 tip 复核匹配后，A1 会针对这个已固定的 SHA 清点并补齐 blob。只有在 A1 的最终检查报告 `missing_blobs=0` 之后，才会把本地 `origin/<branch>` ref 更新到该 SHA。如果 A0 以退出码 2 退出，A1 失败，或者 tip 复核以退出码 5 退出，则不会执行这次 origin 更新。checkpoint 可能仍停在上一个成功的分段 SHA。如果 `update-ref` 失败，预热会打印错误，以非零状态退出，不会运行 A2、A3 或 A4，也不会报告预热成功。origin ref 不会停在一个尚未准备好的 tip 上：A0 退出码 2 和 A1 失败都到不了一次成功的 origin 更新，失败的 `update-ref` 也不会继续。预热不会检出工作树，也不会停止 Hermes。预热失败时，桌面应用仍保持运行。
 
-`hermes update` 本身需要显式选择（`-Apply`）。这条路径仍可能使用网络。不要把一次成功的预热当作更新已完成。本仓库此前发布的一版脚本曾在一台 Windows 机器上完成过一次 `-Apply`。该次运行使用的是 blob `ba37bbf5e968`，不是当前的 `448d410f40db`；详见下方实际运行范围。
+预热不会运行官方 `hermes update`。在既没有 `-PrewarmOnly` 也没有 `-Apply` 时，`hermes_update.ps1` 仍会运行预热，然后停止：不关闭桌面，也不运行官方 `hermes update`。在这条路径上，日志包含 `=== prewarm only. No checkout, no Hermes stop, no hermes update. ===`。在这条路径上，退出码 0 和 `Completed.` 表示预热已结束。它们不表示官方 `hermes update` 已经运行。`-PrewarmOnly` 也是预热之后的同一次停止。两个开关都没有传入时，日志头部记录 `PrewarmOnly=False Apply=False`；传入 `-PrewarmOnly` 时，日志头部记录 `PrewarmOnly=True Apply=False`。`hermes_update.bat` 总会传入 `-PrewarmOnly`，因此运行该文件只做预热。官方 `hermes update` 只在 `-Apply` 上运行。`-Apply` 仍然先运行预热。关闭桌面和官方 `hermes update` 只在这次预热成功之后运行。预热失败时，桌面应用仍保持运行，并且不会启动官方 `hermes update`。同时传入 `-PrewarmOnly` 和 `-Apply` 会在预热之前被拒绝。`-Apply` 仍可能使用网络。不要把一次成功的预热当作更新已完成。本仓库此前发布的一版脚本曾在一台 Windows 机器上完成过一次 `-Apply`。该次运行使用的是 blob `ba37bbf5e968`，不是当前的 `448d410f40db`；详见下方实际运行范围。
 
 `$Branch` 默认值为 `main`。省略该参数时，预热和 `-Apply` 使用同一默认值。这个默认值由包装器自身选择；它不会检查、推断或保留本地安装所配置的更新 channel。若要以 `stable` 或其他分支为目标，请显式传入 `-Branch`。预热期间，该名称会作为分支在官方 `NousResearch/hermes-agent` 仓库中查找。对于 `-Apply`，包装器将同一名称传给 `hermes update --branch`，且不会重写已安装仓库的 remote 配置。显式指定其他分支，并不构成对所有分支兼容性的保证。
 
@@ -63,15 +65,30 @@
 
 ## 使用方法
 
-请将此脚本保留在本仓库中，或放在你自己的包装器目录里。不要把它复制到安装根目录，也不要修改脚本来硬编码安装路径。默认安装位置会被自动查找。
+请将这些脚本保留在本仓库中，或放在你自己的包装器目录里。不要把它们复制到安装根目录，也不要修改脚本来硬编码安装路径。省略 `-InstallRoot` 时，安装位置会被自动查找。
 
-在包含此脚本的目录中：
+`hermes_update.ps1` 包含更新步骤。`hermes_update.bat` 和 `hermes_apply.bat` 只选择一种模式并启动该文件。两个批处理文件都调用 `powershell`（Windows PowerShell 5.1）。两个批处理文件都不会转发额外开关。请把 `-InstallRoot` 或 `-Branch` 传给 `hermes_update.ps1`。
+
+只做预热。`hermes_update.bat` 启动 `hermes_update.ps1 -PrewarmOnly -PauseOnExit`。不带模式开关运行 `hermes_update.ps1`，同样只做预热，然后停止。`-PrewarmOnly` 也是预热之后的同一次停止。
+
+在包含这些脚本的目录中：
 
 ```text
+hermes_update.bat
+powershell -NoProfile -ExecutionPolicy Bypass -File ./hermes_update.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File ./hermes_update.ps1 -PrewarmOnly
 ```
 
-默认情况下，脚本会查找 `%LOCALAPPDATA%\hermes`。如果安装在其他位置，请将 `-InstallRoot` 指向包含 `bin\hermes.exe` 的目录。把 `HERMES_HOME` 设为同一目录也可以。不要把 `HERMES_HOME` 设置为用户配置目录。Hermes 会话经常会那样做；脚本会忽略用户配置目录，并继续查找安装根目录。如果日志中的安装根目录仍然是用户配置目录，请停止。
+Apply。`hermes_apply.bat` 启动 `hermes_update.ps1 -Apply -PauseOnExit`。`-Apply` 仍然先运行预热。关闭桌面和官方 `hermes update` 只在这次预热成功之后运行。
+
+```text
+hermes_apply.bat
+powershell -NoProfile -ExecutionPolicy Bypass -File ./hermes_update.ps1 -Apply
+```
+
+同时传入 `-PrewarmOnly` 和 `-Apply` 会在预热之前被拒绝。
+
+省略 `-InstallRoot` 时，脚本会查找 `%LOCALAPPDATA%\hermes`。如果安装在其他位置，请将 `-InstallRoot` 指向包含 `bin\hermes.exe` 的目录。把 `HERMES_HOME` 设为同一目录也可以。不要把 `HERMES_HOME` 设置为用户配置目录。Hermes 会话经常会那样做；脚本会忽略用户配置目录，并继续查找安装根目录。如果日志中的安装根目录仍然是用户配置目录，请停止。
 
 预热成功前见过的失败、已确认的处理规则，以及当前实现差距，见 [Q&A.md](Q&A.md)（[简体中文](Q&A.zh-CN.md)）。
 

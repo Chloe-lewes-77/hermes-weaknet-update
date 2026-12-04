@@ -8,6 +8,16 @@ A failed prewarm is the log line `STOP: prewarm not green (exit N)`, and `Exit-S
 
 A green prewarm is not a finished update. `missing_blobs=0` and `tip_recheck=match` only mean the prepare step passed.
 
+## Separate Windows Apply launcher
+
+**Decision:** This is locked. `hermes_update.bat` and `hermes_update.ps1` keep their current flags and default. `hermes_apply.bat` is a separate launcher. It starts the existing `-Apply` path in `hermes_update.ps1` by passing `-Apply -PauseOnExit`. The update steps stay in `hermes_update.ps1`.
+
+The wrapper supplements mirror-fetch for a Managed source checkout, then optionally runs official `hermes update`. It is not a universal updater for every Windows or macOS install method. This decision adds no macOS launcher.
+
+Prewarm does not run official `hermes update`. With neither `-PrewarmOnly` nor `-Apply`, `hermes_update.ps1` still runs prewarm and then stops: no desktop close, and no official `hermes update`. On that path the log contains `=== prewarm only. No checkout, no Hermes stop, no hermes update. ===`. On that path, exit 0 and `Completed.` mean the prewarm finished. They do not mean official `hermes update` ran. The script reaches that no-switch stop through `if (-not $Apply)`. `-PrewarmOnly` is that same stop after prewarm. The log header records `PrewarmOnly=False Apply=False` when neither switch was passed, and `PrewarmOnly=True Apply=False` when `-PrewarmOnly` was passed. The log header records the switches. It does not select official `hermes update`. `hermes_update.bat` always passes `-PrewarmOnly`, so a run of that file is prewarm only. `hermes_update.bat` launches `hermes_update.ps1 -PrewarmOnly -PauseOnExit`. Official `hermes update` runs only on `-Apply`. `-Apply` still runs prewarm first. The desktop close and official `hermes update` run only after that prewarm succeeds. A failed prewarm leaves the desktop running and does not start official `hermes update`. `-PrewarmOnly` and `-Apply` together are refused before prewarm. The refusal line is `Refusing: -PrewarmOnly and -Apply together.`
+
+`hermes_apply.bat` launches `hermes_update.ps1 -Apply -PauseOnExit`. It passes `-Apply -PauseOnExit` and does not pass `-PrewarmOnly`. Prewarm still runs on that path. Both batch files call `powershell` (Windows PowerShell 5.1). A key press starts `-Apply`. That key press is not the startup acknowledgement. `-PauseOnExit` leaves the console `Completed.` / `Stopped.` line to the batch file, which already waits for a key. A direct `hermes_update.ps1 -Apply` call does not pass `-PauseOnExit`, prints the status line, and exits. Neither batch file forwards extra switches. Pass `-InstallRoot` or `-Branch` to `hermes_update.ps1`.
+
 ## The command never starts, and the path has no separators
 
 PowerShell says the script file does not exist. The path it received is one glued string, with every backslash removed. There is no `[A0]` line. A wrapper may exit 127.
@@ -76,7 +86,7 @@ This acknowledgement covers only the described changes to the current process's 
 
 The acknowledgement is an active confirmation, not a requirement for a particular UI control. It must not be pre-accepted, must be obtained again on every run, and must not be bypassable through any command-line parameter or environment variable. Declining it exits without proceeding and must not overwrite an existing log.
 
-The current BAT behavior of proceeding to `-PrewarmOnly` after any key is pressed is not this acknowledgement. This acknowledgement is also separate from any later YES confirmation associated with the Apply flow.
+The current `hermes_update.bat` behavior of proceeding to `-PrewarmOnly` after any key is pressed is not this acknowledgement. `hermes_apply.bat` proceeding to `-Apply` after any key is pressed is not this acknowledgement either. This acknowledgement is also separate from any later YES confirmation associated with the Apply flow.
 
 ### Recording and reporting `tmp_*` changes
 
@@ -192,7 +202,7 @@ If a required name still exists but its signature or behavior has changed, the c
 
 | Code | Meaning | What to do |
 |---|---|---|
-| 0 | Prewarm-only completed, or `-Apply` and `hermes update` returned 0 | A prewarm-only 0 is not an update. An Apply 0 only means the native command reported success. |
+| 0 | Prewarm-only completed, or `-Apply` and `hermes update` returned 0 | A prewarm-only 0, including a no-switch run and `-PrewarmOnly`, is not an update. An Apply 0 only means the native command reported success. |
 | 1 | CLI not found, managed Python not found, `-InstallRoot` is not a directory that contains the CLI, both `-PrewarmOnly` and `-Apply` were passed, the desktop did not exit after a close request, or blobs were still missing after the fetch | Stop. Do not copy the script into the install root. |
 | 2 | A segment or blob batch exhausted its retries | Stop. Desktop was not stopped. |
 | 3 | Python dependency prewarm failed | Read the `[A3]` line. A removed extra is skipped; any other uv error is a real stop. |

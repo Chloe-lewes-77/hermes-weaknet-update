@@ -8,6 +8,16 @@
 
 预热成功不等于更新完成。`missing_blobs=0` 和 `tip_recheck=match` 只表示准备阶段通过。
 
+## 单独的 Windows Apply 启动器
+
+**决定：** 本决定已锁定。`hermes_update.bat` 和 `hermes_update.ps1` 保持现有的开关和默认行为。`hermes_apply.bat` 是单独的启动器。它通过传入 `-Apply -PauseOnExit` 启动 `hermes_update.ps1` 里已有的 `-Apply` 路径。更新步骤留在 `hermes_update.ps1` 中。
+
+包装器补充 Managed source checkout 的镜像获取，然后可选地运行官方 `hermes update`。它不是适用于每一种 Windows 或 macOS 安装方式的通用更新器。本决定不增加 macOS 启动器。
+
+预热不会运行官方 `hermes update`。在既没有 `-PrewarmOnly` 也没有 `-Apply` 时，`hermes_update.ps1` 仍会运行预热，然后停止：不关闭桌面，也不运行官方 `hermes update`。在这条路径上，日志包含 `=== prewarm only. No checkout, no Hermes stop, no hermes update. ===`。在这条路径上，退出码 0 和 `Completed.` 表示预热已结束。它们不表示官方 `hermes update` 已经运行。脚本通过 `if (-not $Apply)` 到达这次无开关停止。`-PrewarmOnly` 也是预热之后的同一次停止。两个开关都没有传入时，日志头部记录 `PrewarmOnly=False Apply=False`；传入 `-PrewarmOnly` 时，日志头部记录 `PrewarmOnly=True Apply=False`。日志头部记录的是开关。它不选择官方 `hermes update`。`hermes_update.bat` 总会传入 `-PrewarmOnly`，因此运行该文件只做预热。`hermes_update.bat` 启动 `hermes_update.ps1 -PrewarmOnly -PauseOnExit`。官方 `hermes update` 只在 `-Apply` 上运行。`-Apply` 仍然先运行预热。关闭桌面和官方 `hermes update` 只在这次预热成功之后运行。预热失败时，桌面应用仍保持运行，并且不会启动官方 `hermes update`。同时传入 `-PrewarmOnly` 和 `-Apply` 会在预热之前被拒绝。拒绝时的输出是 `Refusing: -PrewarmOnly and -Apply together.`。
+
+`hermes_apply.bat` 启动 `hermes_update.ps1 -Apply -PauseOnExit`。它传入 `-Apply -PauseOnExit`，不传入 `-PrewarmOnly`。这条路径上仍会先运行预热。两个批处理文件都调用 `powershell`（Windows PowerShell 5.1）。按键之后开始 `-Apply`。这次按键不是启动确认。`-PauseOnExit` 把控制台上的 `Completed.` / `Stopped.` 留给批处理文件，而批处理文件本身已经在等待按键。直接调用 `hermes_update.ps1 -Apply` 时不传入 `-PauseOnExit`，会打印状态行，然后退出。两个批处理文件都不会转发额外开关。请把 `-InstallRoot` 或 `-Branch` 传给 `hermes_update.ps1`。
+
 ## 命令没有启动，路径中的分隔符消失了
 
 PowerShell 报告脚本文件不存在。它收到的路径被拼成了一个字符串，所有反斜杠都消失了。日志中没有 `[A0]`。包装层可能返回 127。
@@ -76,7 +86,7 @@ fetch 正常完成时，Git 会以常规 pack 名称安装生成的 pack。如�
 
 该确认必须是主动确认，但不要求使用特定 UI 控件。不得预先接受；每次运行都必须重新取得确认；不得通过任何命令行参数或环境变量绕过。用户拒绝确认时，脚本必须退出，不得继续，也不得覆盖已有日志。
 
-当前 BAT 在按下任意键后继续执行 `-PrewarmOnly` 的行为，不属于这里要求的确认。这里的确认也独立于 Apply 流程中可能出现的后续 YES 确认。
+当前 `hermes_update.bat` 在按下任意键后继续执行 `-PrewarmOnly` 的行为，不属于这里要求的确认。`hermes_apply.bat` 在按下任意键后继续执行 `-Apply`，同样不属于这里要求的确认。这里的确认也独立于 Apply 流程中可能出现的后续 YES 确认。
 
 ### 记录和报告 `tmp_*` 变化
 
@@ -192,7 +202,7 @@ A0、A1 或 A4 中 Python 的 `sys.exit` 会返回 PowerShell。脚本会记录 
 
 | 退出码 | 含义 | 应采取的行动 |
 |---|---|---|
-| 0 | 仅预热完成，或者使用了 `-Apply` 且 `hermes update` 返回 0 | 仅预热时的 0 不是一次更新。Apply 的 0 只表示 native 命令报告成功。 |
+| 0 | 仅预热完成，或者使用了 `-Apply` 且 `hermes update` 返回 0 | 仅预热时的 0，包括未传模式开关的运行和 `-PrewarmOnly`，不是一次更新。Apply 的 0 只表示 native 命令报告成功。 |
 | 1 | 未找到 CLI、未找到受管理的 Python、`-InstallRoot` 不是包含 CLI 的目录、同时传入了 `-PrewarmOnly` 和 `-Apply`、桌面应用在收到关闭请求后仍未退出，或 fetch 后仍有 blob 缺失 | 停止。不要把脚本复制到安装根目录。 |
 | 2 | 某个分段或 blob 批次耗尽重试次数 | 停止。桌面应用没有被停止。 |
 | 3 | Python 依赖预热失败 | 查看 `[A3]` 行。已移除的 extra 会被跳过；其他 uv 错误都是真正的停止条件。 |
