@@ -308,7 +308,9 @@ A0 `fetch_sha` asks a mirror for one segment SHA at a time. Git's fetch negotiat
 
 The segment fetch keeps the existing per-command `gc.auto=0` and `maintenance.auto=false` settings, `--no-tags`, and `--no-write-fetch-head`:
 
-`git fetch <mirror-url> <sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`
+`git fetch <mirror-url> +<sha>:refs/prewarm/checkpoint --no-tags --no-write-fetch-head`
+
+The `+` is a force update of the checkpoint ref, so a leftover checkpoint cannot cause a non-fast-forward rejection.
 
 The checkpoint ref moves only when that fetch succeeds. If the fetch fails, the ref stays at the last successful SHA. If no segment fetch has succeeded, the ref is left as it was, including absent. On tip-recheck drift (exit 5), prewarm still does not update `refs/remotes/origin/<branch>`. The checkpoint may stay at the last successful SHA. This step does not add a separate cleanup of that ref.
 
